@@ -15,6 +15,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Optional
 
 # Ensure UTF-8 output on Windows consoles
 if sys.platform == "win32":
