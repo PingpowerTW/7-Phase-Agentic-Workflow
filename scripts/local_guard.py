@@ -150,6 +150,9 @@ def check_ast_guard(code_content: str, changed_files: Optional[List[str]]) -> Tu
             if not violations:
                 violations = ["AST 門禁阻斷：違反零生產接縫 (INV_VERIFY_03) 或垃圾測試規範 (INV_VERIFY_02)"]
             return True, violations
+        elif proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout).strip() or f"exit code {proc.returncode}"
+            print(f"{YELLOW}⚠️  AST Guard 非預期退出 ({proc.returncode}): {err_msg}{RESET}", file=sys.stderr)
     except FileNotFoundError:
         pass  # Node 未安裝時自動安全放行，不中斷本地開發
     except Exception as e:
@@ -270,12 +273,24 @@ def check_gate_yaml(changed_files: List[str], repo_root: Optional[Path] = None) 
     max_files = int(cfg.get("maxFiles", 8))
     allowlist = cfg.get("autoMergeAllowlist", [])
 
+    base_root = (repo_root or gate_file.parent).resolve()
     violations = []
+    norm_paths: List[str] = []
+
+    for f in changed_files:
+        p = Path(f)
+        if p.is_absolute():
+            try:
+                norm_f = normalize_path(p.resolve().relative_to(base_root).as_posix())
+            except ValueError:
+                norm_f = normalize_path(f)
+        else:
+            norm_f = normalize_path(f)
+        norm_paths.append(norm_f)
 
     # 過濾屬於 autoMergeAllowlist 的文檔/標記檔案 (不計入代碼變更檔案上限)
     code_files = []
-    for f in changed_files:
-        norm_f = normalize_path(f)
+    for f, norm_f in zip(changed_files, norm_paths):
         if norm_f == ".." or norm_f.startswith("../") or norm_f.startswith("/") or re.match(r"^[A-Za-z]:", norm_f):
             violations.append(f"禁止越界路徑穿越: {f}")
             code_files.append(f)
@@ -289,8 +304,7 @@ def check_gate_yaml(changed_files: List[str], repo_root: Optional[Path] = None) 
         violations.append(f"變更代碼檔案數 ({len(code_files)}) 超過 gate.yaml 上限 ({max_files} 檔案)")
 
     # 2. 檢查 denylist 敏感路徑 (Globstar 遞迴比對，所有檔案一律嚴禁觸犯)
-    for f in changed_files:
-        norm_f = normalize_path(f)
+    for norm_f in norm_paths:
         for pattern in denylist:
             if match_glob(pattern, norm_f):
                 violations.append(f"禁止自動修改敏感路徑: {norm_f} (符合規則: {pattern})")
@@ -1209,7 +1223,10 @@ if __name__ == "__main__":
         if p.exists():
             content = p.read_text(encoding="utf-8", errors="replace")
             label = f"File: {p.name}"
-            changed_files = [str(p)]
+            try:
+                changed_files = [p.resolve().relative_to(REPO_ROOT.resolve()).as_posix()]
+            except ValueError:
+                changed_files = [str(p)]
         else:
             print(f"{RED}❌ 找不到指定檔案: {args.file}{RESET}")
             sys.exit(1)

@@ -554,6 +554,19 @@ denylist:
         with patch.dict(os.environ, {"LOCAL_GUARD_OFFLINE": "1"}):
             self.assertFalse(_is_local_endpoint_alive("http://127.0.0.1:11435/v1/systemone"))
 
+    def test_in_repo_absolute_path_allowed_and_drive_root_clamped(self):
+        """倉庫內絕對路徑不應被誤判為越界，倉庫外仍應阻斷；磁碟機根目錄 .. 應折疊不溢位"""
+        self.assertEqual(normalize_path("C:/../../b"), "C:/b")
+
+        safe_in_repo = self.test_dir / "src" / "ok.py"
+        safe_in_repo.parent.mkdir(parents=True, exist_ok=True)
+        safe_in_repo.write_text("x = 1\n", encoding="utf-8")
+        blocked_ok, reasons_ok = check_gate_yaml([str(safe_in_repo)], repo_root=self.test_dir)
+        self.assertFalse(blocked_ok, f"In-repo absolute path blocked: {reasons_ok}")
+
+        blocked_ext, _ = check_gate_yaml(["C:/Windows/Temp/outside.py"], repo_root=self.test_dir)
+        self.assertTrue(blocked_ext)
+
 
 if __name__ == "__main__":
     unittest.main()

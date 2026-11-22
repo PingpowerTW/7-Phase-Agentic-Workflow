@@ -151,7 +151,7 @@ function auditFile(filePath, codeOverride = null) {
   const lineStarts = buildByteLineStarts(content);
   const baseSpanStart = (ast.span && typeof ast.span.start === 'number') ? ast.span.start : 0;
 
-  const commentTokenRe = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g;
+  const commentTokenRe = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\])*`|(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g;
   let cm;
   while ((cm = commentTokenRe.exec(content)) !== null) {
     if (!cm[1]) continue;

@@ -346,6 +346,13 @@ export const note = 'ok';
         self.assertIn("INV_TS_01", out)
         self.assertIn("INV_VERIFY_02", out)
 
+        regex_quote_ts = "const re = /'/g;\n// TODO: caught\nexport const x = 'ok';\n"
+        regex_file = Path(self.test_dir) / "regex_quote.ts"
+        regex_file.write_text(regex_quote_ts, encoding="utf-8")
+        proc_rq = subprocess.run(["node", str(self.guard_js), str(regex_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_rq.returncode, 1)
+        self.assertIn("INV_VERIFY_02", proc_rq.stderr + proc_rq.stdout)
+
 
 class TestDagRunner(unittest.TestCase):
     """驗證 dag_runner.py 純標準庫無 Shell 並行拓撲執行器"""

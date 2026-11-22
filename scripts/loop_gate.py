@@ -47,7 +47,7 @@ def normalize_path(path_str: str) -> str:
     if re.match(r"^[A-Za-z]:(?:/|$)", cleaned):
         drive_prefix = cleaned[:2]
         cleaned = cleaned[2:].lstrip("/")
-        norm = posixpath.normpath(cleaned) if cleaned else ""
+        norm = posixpath.normpath("/" + cleaned).lstrip("/") if cleaned else ""
         return f"{drive_prefix}/{norm}" if norm and norm != "." else f"{drive_prefix}/"
     is_abs = cleaned.startswith("/")
     norm = posixpath.normpath(cleaned)
