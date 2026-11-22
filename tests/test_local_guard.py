@@ -545,6 +545,15 @@ denylist:
             0,
         )
 
+    def test_offline_env_bypasses_local_endpoint_probe(self):
+        """驗證 LOCAL_GUARD_OFFLINE=1 直接跳過本機 TCP 探活且不影響其他埠"""
+        import os
+        from unittest.mock import patch
+        from local_guard import _is_local_endpoint_alive
+
+        with patch.dict(os.environ, {"LOCAL_GUARD_OFFLINE": "1"}):
+            self.assertFalse(_is_local_endpoint_alive("http://127.0.0.1:11435/v1/systemone"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@
   - **Strike 2**：連續 2 次未收斂**嚴禁第 3 次向前修補**；立即執行 `python scripts/local_guard.py --rollback --reflexion "<反思>"`（寫入 `.agent/eval_incidents.jsonl` 與 `SNAPSHOT.jsonl`），手動補記 `STATE.md` Watch List 並向人類 Escalation。
 - **收斂與分離 (`INV_SCOPE_03`, `INV_VERIFY_01`, `INV_VERIFY_03`)**：單次 Bug 修復禁止 diff 暴增（`>20` 行或 `>2` 檔）或新增非必要包裝層；嚴禁在生產碼開洞（export private / optional mock / wrapper）。Maker 產出 diff 與邊界測試，嚴禁自宣通過；Checker 獨立跑真實測試並驗證 Bug 修前先紅後綠 (`Fail-Before-Pass`)。
 - **本機門禁與防偽鐵律 (`INV_VERIFY_07`)**：
-  1. 實作完成後執行 `python scripts/local_guard.py --git`（Laya / Handwired ReLU 0-Token 降級），BLOCK 立即重構。
+  1. 實作完成後執行 `python scripts/local_guard.py --git`（Laya / Handwired ReLU 0-Token 降級），BLOCK 立即重構；根目錄為 SSOT，改動共用腳本後以 `python scripts/loop_drift.py --sync-ssot` 單指令同步至 `7-Phase-Agentic-Workflow`，免重複手動複製。
   2. **結案必貼真實收據**：凡宣稱完成／測試通過，結尾必須原封貼上 `🧾 [GUARD-RECEIPT] HEAD=... | Dirty=... | Gate=PASS | Latency=...` 與真實測試行。
   3. **RTK `ok` 零腦補**：指令被 RTK 壓縮為 `ok` 時如實回報，或以 `git log -n 1 --oneline` / `rtk bypass <cmd>` 查驗，禁編造 Hash 或測試數。
   4. **先讀後標**：引用檔名、函式或行號前必有本輪/本會話實際 `read_file`/`grep` 紀錄；Flash 模型單回合限改 `≤ 3` 檔且改後即驗證。

@@ -11,6 +11,7 @@ import re
 import json
 import time
 import socket
+import tempfile
 import subprocess
 import urllib.request
 import urllib.error
@@ -515,7 +516,12 @@ _RUNTIME_TRACKER = MedianRuntimeTracker()
 
 
 def _is_local_endpoint_alive(api_url: str) -> bool:
-    """50ms 本地 Loopback TCP 快速探活，消除 Windows 離線 2000ms SYN 重試延遲"""
+    """50ms 本地 Loopback TCP 快速探活，並對預設 Ollaya 埠快取 60s 離線結果消除重複延遲"""
+    if os.environ.get("LOCAL_GUARD_OFFLINE", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    probe_cache = Path(tempfile.gettempdir()) / "local_guard_probe_cache.json"
+    port = None
+    cache_key = ""
     try:
         parsed = urlparse(api_url)
         host = parsed.hostname or ""
@@ -525,12 +531,29 @@ def _is_local_endpoint_alive(api_url: str) -> bool:
         cache_key = f"{host}:{port}"
         if cache_key in _LOCAL_ENDPOINT_CACHE:
             return _LOCAL_ENDPOINT_CACHE[cache_key]
+        if port == 11435 and probe_cache.is_file():
+            try:
+                cached = json.loads(probe_cache.read_text(encoding="utf-8"))
+                if time.time() - float(cached.get(cache_key, 0.0)) < 60.0:
+                    _LOCAL_ENDPOINT_CACHE[cache_key] = False
+                    return False
+            except Exception:
+                pass
         with socket.create_connection((host, port), timeout=0.05):
             _LOCAL_ENDPOINT_CACHE[cache_key] = True
             return True
     except (OSError, ValueError):
-        if "cache_key" in locals():
+        if cache_key:
             _LOCAL_ENDPOINT_CACHE[cache_key] = False
+            if port == 11435:
+                try:
+                    data = json.loads(probe_cache.read_text(encoding="utf-8")) if probe_cache.is_file() else {}
+                    if not isinstance(data, dict):
+                        data = {}
+                    data[cache_key] = time.time()
+                    probe_cache.write_text(json.dumps(data), encoding="utf-8")
+                except Exception:
+                    pass
         return False
 
 

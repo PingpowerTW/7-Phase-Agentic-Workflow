@@ -46,8 +46,7 @@ Step 2: 外科手術式直接落盤 (Worker Direct Write & Agensh Typed Notes �
   │
 Step 2.5: ⚡ 0-Token 確定性門禁快篩 (Pre-Review Sieve — 耗時 <0.5s, 0 Token)
   ├─ 主代理人檢查工作區腳本並執行存在的門禁（不存在的腳本直接跳過，嚴禁呼叫不存在的 `stage_runner.py`）：
-  │  • 若有 `scripts/local_guard.py`：`python scripts/local_guard.py --git`
-  │  • 若有 `scripts/ast_guard.js`：`node scripts/ast_guard.js`
+  │  • 若有 `scripts/local_guard.py`：`python scripts/local_guard.py --git`（已內建呼叫 `ast_guard.js`，無需另跑）
   └─ ❌ 若違規 (TODO / 生產接縫 INV_VERIFY_03 / 過度工程 >=4.0 / 硬編碼金鑰)：
      ──→ 短路拦截！直接依報錯修正問題檔案，**不喚醒審查子代理人**！
   │

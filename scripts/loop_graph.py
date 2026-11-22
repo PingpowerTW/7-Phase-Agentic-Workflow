@@ -42,6 +42,8 @@ IGNORED_DIRS = {
     ".git", ".venv", "venv", "node_modules", "__pycache__", ".agent",
     ".agents", "dist", "build", ".gemini", "skills_backup", ".studio",
     "7-Phase-Agentic-Workflow", "ECC", "selfcompact_repo", "loop-engineering",
+    "pingpower_workflow", "mattpocock-skills", ".claude", ".cursor",
+    ".factory", ".github", ".windsurf", "graph-out", ".pytest_cache",
     "stock", "stock-autoresearch"
 }
 

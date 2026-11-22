@@ -52,8 +52,7 @@ Step 2: 領域專家並行直接落盤 (Parallel Direct Write — 零雙倍手�
   │
 Step 2.5: ⚡ 0-Token 確定性快篩門禁 (Pre-Review Deterministic Sieve — 耗時 <0.5s, 0 Token)
   ├─ 主代理人檢查工作區並執行實際存在的靜態門禁（不存在的腳本自動跳過，嚴禁呼叫不存在的 `stage_runner.py`）：
-  │  • 若有 `scripts/local_guard.py`：`python scripts/local_guard.py --git`
-  │  • 若有 `scripts/ast_guard.js`：`node scripts/ast_guard.js`
+  │  • 若有 `scripts/local_guard.py`：`python scripts/local_guard.py --git`（已內建呼叫 `ast_guard.js`，無需另跑）
   │  • 若有 `scripts/ui_audit.py` 或 `7-Phase-Agentic-Workflow/scripts/ui_audit.py`：`python <ui_audit.py> <目標路徑> --check --threshold 80`
   └─ ❌ 若任一攔截 (TODO、生產接縫 INV_VERIFY_03、硬編碼金鑰、Laravel Property Shadowing、過度工程)：
      ──→ 短路拦截！不喚醒審查子代理人，直接針對違規檔案局部修正！

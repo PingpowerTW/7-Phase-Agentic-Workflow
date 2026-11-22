@@ -20,6 +20,8 @@ import sys
 import os
 import re
 import json
+import hashlib
+import shutil
 import fnmatch
 import subprocess
 from datetime import datetime, timezone
@@ -324,15 +326,56 @@ def format_report(result: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def sync_ssot_to_submodule(root_dir: Path) -> int:
+    """Sync canonical root governance, core scripts, and tests to 7-Phase-Agentic-Workflow/."""
+    sub_root = root_dir / "7-Phase-Agentic-Workflow"
+    if not sub_root.is_dir():
+        print("[SSOT] 7-Phase-Agentic-Workflow directory not found; skipping.", file=sys.stderr)
+        return 0
+    shared = [
+        "scripts/local_guard.py",
+        "scripts/ast_guard.js",
+        "scripts/loop_gate.py",
+        "scripts/loop_drift.py",
+        "scripts/loop_graph.py",
+        "scripts/dag_runner.py",
+        "scripts/reflexion.py",
+        "invariants.yaml",
+        "AGENTS.md",
+        "tests/test_local_guard.py",
+        "tests/test_loop_drift.py",
+        "tests/test_loop_graph.py",
+        "tests/test_swc_llmcompiler.py",
+    ]
+    copied = 0
+    for rel in shared:
+        src = root_dir / rel
+        dst = sub_root / rel
+        if not src.is_file():
+            continue
+        src_hash = hashlib.sha256(src.read_bytes()).hexdigest()
+        dst_hash = hashlib.sha256(dst.read_bytes()).hexdigest() if dst.is_file() else None
+        if src_hash != dst_hash:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied += 1
+    print(f"[SSOT] Synced {copied} changed file(s) to 7-Phase-Agentic-Workflow/.")
+    return copied
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Loop Sentinel: Invariants & Architecture Drift Inspector")
     parser.add_argument("--files", nargs="*", help="Specific files to audit instead of git status")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     parser.add_argument("--root", type=str, default=None, help="Project root directory path")
+    parser.add_argument("--sync-ssot", action="store_true", help="Sync canonical root scripts/tests/AGENTS to 7-Phase-Agentic-Workflow/")
     args = parser.parse_args()
 
     root_dir = Path(args.root).resolve() if args.root else REPO_ROOT
+    if args.sync_ssot:
+        sync_ssot_to_submodule(root_dir)
+        sys.exit(0)
     inspector = DriftInspector(root_dir=root_dir)
     result = inspector.audit(target_files=args.files)
 
