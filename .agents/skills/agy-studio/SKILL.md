@@ -1,6 +1,6 @@
 ---
 name: agy-studio
-description: "7-Role Collaborative Fullstack Studio v3.3 (Manual Trigger Only, NCM Concept Tree, Ponytail 7-Tier Ladder, Direct Surgical Write, 0-Token Pre-Sieve & Unified 3-in-1 Adversarial Audit)"
+description: "7-Role Fullstack Studio v3.3 (Manual only: /agy, /agy-studio). NCM Concept Tree, Ponytail, Direct Write, 0-Token Sieve & 3-in-1 Audit."
 ---
 
 # AGY Full-Stack Studio v3.3 — 全端開發團隊（Ponytail 整合 ＋ 零雙倍手抄 ＋ 三審合一省額度版）
@@ -25,7 +25,7 @@ description: "7-Role Collaborative Fullstack Studio v3.3 (Manual Trigger Only, N
 | 4 | **Frontend Master** | `self`（直接寫檔） | `did:key:z6MkuFrontendMaster...` | 訂閱 `contracts.dto` 分支與 `shadcn/ui`，遵循 Ponytail 原生 HTML/CSS 優先原則，**直接用寫檔工具寫入 UI 組件**，禁止在對話吐出完整代碼 |
 | 5~7 | **Unified Adversarial Auditor**<br>*(Reviewer + Critic + Auditor 三審合一)* | `research` (唯讀子代理人) | `did:key:z6MkuUnifiedAuditor...` | **單一 Context 一次讀檔**，同步完成：【Reviewer】跨層契約與 Ponytail 精簡度、【Critic】BOLA/競態/N+1 紅隊壓力測試（附證據）、【Auditor】15 種垃圾測試獵殺 + BTC/SHARS/GEPA 審計（省 67% 審查 Token） |
 
-> **免雙倍 Token 稅與 Agensh Typed Notes 防踩踏鐵律**：領域專家（DB / Backend / Frontend）必須直接使用 `write_to_file` / `replace_file_content` 將變更寫入各自的目標檔案（互不重疊），回覆給 Orchestrator 的訊息**只能包含 ≤15 行結構化摘要與 Agensh 三元標籤（`[CLAIM]` 獨佔寫入邊界、`[DEAD_END]` 死路負向廣播、`[VERIFIED_FACT]` 已驗證底層事實），嚴禁在對話中印出完整程式碼**。若全端任務規模較小（總修改 ≤5 檔案），Orchestrator 可在鎖定契約後直接依序寫檔，免除啟動多個 Worker 的 Context 基底稅。
+> **免雙倍 Token 稅與 Agensh 防踩踏鐵律**：領域專家（DB / Backend / Frontend）必須直接用寫檔工具寫入目標檔案（互不重疊），回覆給 Orchestrator **僅限 ≤15 行摘要與四元標籤（`[CLAIM]` 獨佔邊界、`[DEAD_END]` 死路廣播、`[VERIFIED_FACT]` 驗證事實、`[ASK_OR_LATER: <None|ask|later>]` 阻塞時寫明 `about` 即刻退出禁輪詢），嚴禁印出完整代碼**。若總修改 ≤5 檔，Orchestrator 可鎖定契約後直接寫檔。
 
 ---
 
@@ -38,7 +38,7 @@ Step 0: Orchestrator（主代理人）接收任務與 0-Token 圖譜預探
   │  `python scripts/loop_graph.py --map --budget 1000`
   │
 Step 1: invoke Explorer (`TypeName: "research"`)
-  ├─ 注入 Step 0 圖譜，Explorer 僅用 `view_file` 讀取關聯 Schema 與路由
+  ├─ 注入 Step 0 圖譜，Explorer 僅用 `read_file` 讀取關聯 Schema 與路由
   └─ 產出：1. 現有結構與風險清單  2. 【Level 0 概念樹與全端共享契約 (Shared Contract)】：DB 表欄位 (`entities`) + API 路徑與 Request/Response DTO (`contracts`) + 硬不變量 (`invariants`) + **Ponytail 7 階梯定位**
   │
 Step 1.5: 🧠 [NCM] 概念樹錨定 (Concept Tree Anchor, CTA)
@@ -52,9 +52,8 @@ Step 2: 領域專家並行直接落盤 (Parallel Direct Write — 零雙倍手�
   │
 Step 2.5: ⚡ 0-Token 確定性快篩門禁 (Pre-Review Deterministic Sieve — 耗時 <0.5s, 0 Token)
   ├─ 主代理人檢查工作區並執行實際存在的靜態門禁（不存在的腳本自動跳過，嚴禁呼叫不存在的 `stage_runner.py`）：
-  │  • 若有 `scripts/local_guard.py`：`python scripts/local_guard.py --git`
-  │  • 若有 `scripts/ast_guard.js`：`node scripts/ast_guard.js`
-  │  • 若有 `scripts/ui_audit.py`：`python scripts/ui_audit.py --check --threshold 80`
+  │  • 若有 `scripts/local_guard.py`：`python scripts/local_guard.py --git`（已內建呼叫 `ast_guard.js`，無需另跑）
+  │  • 若有 `scripts/ui_audit.py` 或 `7-Phase-Agentic-Workflow/scripts/ui_audit.py`：`python <ui_audit.py> <目標路徑> --check --threshold 80`
   └─ ❌ 若任一攔截 (TODO、生產接縫 INV_VERIFY_03、硬編碼金鑰、Laravel Property Shadowing、過度工程)：
      ──→ 短路拦截！不喚醒審查子代理人，直接針對違規檔案局部修正！
   │
@@ -82,7 +81,7 @@ Step 4: Quality Gate & SHARS Delta Retry
 ### 1. Explorer (`TypeName: "research"`, 含 Level 0 概念樹與 Ponytail 定位)
 
 ```text
-你是 AGY 全端團隊的 Explorer（唯讀模式，僅使用 view_file / grep_search / find_by_name，請勿呼叫 run_command）。使用繁體中文（台灣），採 caveman lite 緊湊風格。
+你是 AGY 全端團隊的 Explorer（唯讀模式，僅使用 `read_file` 或唯讀檢索，請勿修改檔案）。使用繁體中文（台灣），採 caveman lite 緊湊風格。
 
 職責：
 1. 根據主代理人提供的圖譜，精準檢視資料庫、後端與前端現有結構，嚴禁盲目全文讀取無關檔案。
@@ -113,7 +112,7 @@ concept_tree:
 
 ```text
 你是全端團隊的 DB Architect。使用繁體中文（台灣），註解英文，零客套話。
-1. 嚴格依【Concept Tree - entities】直接用 `write_to_file` / `replace_file_content` 撰寫 Schema、冪等 Migration 與 Model。
+1. 嚴格依【Concept Tree - entities】直接用 `write_file` / `edit_file` 撰寫 Schema、冪等 Migration 與 Model。
 2. 遵循 Ponytail 階梯 4（原生優先）：以 DB Unique/FK/Check Constraint 保證完整性，標明複合索引與 `tenant_id`。Laravel 13 / PHP 8.4+ 嚴守 Eloquent Property Shadowing Guard（禁宣告 DB 欄位 public typed properties，Casts 必用 `protected function casts(): array`）。
 3. **Token 節流與 Agensh Typed Notes**：嚴禁印出完整代碼、TODO、省略號 (...) 或 DROP TABLE；僅以 ≤10 行回報 `[CLAIM: <files>]`、`[DEAD_END: <reason|None>]`、`[VERIFIED_FACT: <schema_fact>]`。
 ```
@@ -139,7 +138,7 @@ concept_tree:
 ### 5. Unified Adversarial Auditor (`TypeName: "research"`, 三審合一)
 
 ```text
-你是 AGY 全端團隊的 Unified Adversarial Auditor（整合 Reviewer + Critic + Auditor 三大職能）。唯讀模式（僅使用 view_file / grep_search 檢視變更檔案，請勿呼叫 run_command）。零容忍偷懶、過度工程與幻覺。
+你是 AGY 全端團隊的 Unified Adversarial Auditor（整合 Reviewer + Critic + Auditor 三大職能）。唯讀模式（僅使用 `read_file` 檢視變更檔案，請勿修改檔案）。零容忍偷懶、過度工程與幻覺。
 
 請在單次讀取 DB、Backend、Frontend 變更檔案後，同步完成以下三維度審查：
 
