@@ -20,7 +20,7 @@ description: "5-Role Quality League v3.3 (Manual Trigger Only, NCM Concept Tree,
 |---|---------|----------------------|-------------|----------------------|
 | 0 | **Sentinel / Orchestrator** | 主代理人自身 | `did:key:z6MkuOrchestrator...` | 拆解里程碑、先跑 `loop_graph.py` 圖譜、鎖定概念樹、執行 Step 2.5 本機 0-Token 快篩與最終測試 |
 | 1 | **Explorer** | `research` (唯讀子代理人) | `did:key:z6MkuExplorer...` | 依據主代理人提供的圖譜只讀關鍵檔案，建立 Level 0 概念樹、I/O 契約與 Ponytail 階梯定位（**注意：`research` 無終端機權限，禁止要求其執行 CLI 指令**） |
-| 2 | **Worker** | `self` 子代理人（或主代理人直接執刀） | `did:key:z6MkuWorker...` | **直接透過 `replace_file_content` / `write_to_file` 寫入檔案**；回覆僅輸出 <15 行變更摘要，**嚴禁在對話訊息中印出完整程式碼**（消除雙倍 Output Token） |
+| 2 | **Worker** | `self` 子代理人（或主代理人直接執刀） | `did:key:z6MkuWorker...` | **直接透過 `edit_file` / `write_file` 寫入檔案**；回覆僅輸出 <15 行變更摘要，**嚴禁在對話訊息中印出完整程式碼**（消除雙倍 Output Token） |
 | 3~5 | **Unified Adversarial Auditor**<br>*(Reviewer + Critic + Auditor 三審合一)* | `research` (唯讀子代理人) | `did:key:z6MkuUnifiedAuditor...` | **單一 Context 一次讀檔**，同步完成：【Reviewer】契約與架構、【Critic】邊界與資安壓力測試（附證據）、【Auditor】15 種垃圾測試獵殺 + BTC/SHARS/GEPA 量化審計（立省 67% 審查 Token） |
 
 ---
@@ -34,14 +34,14 @@ Step 0: Sentinel（主代理人）接收任務與 0-Token 預探
   │  `python scripts/loop_graph.py --map --focus <target> --budget 1000` 及 `--impact <target>`
   │
 Step 1: invoke Explorer (`TypeName: "research"`)
-  ├─ 注入 Step 0 圖譜結果，Explorer 僅用 `view_file` 讀取核心目標區段（禁止盲讀全庫）
+  ├─ 注入 Step 0 圖譜結果，Explorer 僅用 `read_file` 讀取核心目標區段（禁止盲讀全庫）
   └─ 產出：最小衝擊半徑 + Level 0 概念樹 (Concept Tree YAML) + Ponytail 7 階梯定位 + 風險清單
   │
 Step 1.5: 🧠 [NCM] 概念樹錨定 (Concept Tree Anchor, CTA)
   ├─ 主代理人鎖定高維概念樹 (YAML: domain, invariants, entities, contracts)
   │
 Step 2: 外科手術式直接落盤 (Worker Direct Write & Agensh Typed Notes — 零雙倍手抄稅)
-  ├─ 若變更集中（≤4 檔案）：由主代理人直接依概念樹呼叫 `replace_file_content` / `write_to_file` 完成修改與測試
+  ├─ 若變更集中（≤4 檔案）：由主代理人直接依概念樹呼叫 `edit_file` / `write_file` 完成修改與測試
   ├─ 若需獨立 Context：invoke Worker (`TypeName: "self"`) 直接呼叫寫檔工具落盤，僅回傳修改檔案清單與 ≤15 行結構化摘要（含 `[CLAIM]` / `[DEAD_END]` / `[VERIFIED_FACT]` 三元標籤）
   │
 Step 2.5: ⚡ 0-Token 確定性門禁快篩 (Pre-Review Sieve — 耗時 <0.5s, 0 Token)
@@ -74,7 +74,7 @@ Step 4: Quality Gate & SHARS Delta Retry
 ### 1. Explorer (`TypeName: "research"`)
 
 ```text
-你是開發團隊中的 Explorer（唯讀模式，僅使用 view_file / grep_search / find_by_name，請勿呼叫 run_command）。使用繁體中文（台灣），caveman lite 緊湊風格。
+你是開發團隊中的 Explorer（唯讀模式，僅使用 `read_file` 或唯讀檢索，請勿修改檔案）。使用繁體中文（台灣），caveman lite 緊湊風格。
 
 職責：
 1. 根據主代理人提供的衝擊圖譜與目標路徑，精準讀取目標函式與呼叫端，不讀無關檔案。
@@ -101,7 +101,7 @@ concept_tree:
 你是開發團隊中的 Worker。使用繁體中文（台灣），註解英文，零客套話。
 
 職責：
-1. 嚴格對齊 Level 0 概念樹與 I/O 契約，直接使用 `replace_file_content` 或 `write_to_file` 修改檔案與撰寫測試。
+1. 嚴格對齊 Level 0 概念樹與 I/O 契約，直接使用 `edit_file` 或 `write_file` 修改檔案與撰寫測試。
 2. 嚴守 Karpathy 精準開刀原則與 Ponytail 7 階梯：只動目標範圍，不碰鄰近無關程式碼。
 3. **Token 節流與 Agensh Typed Notes 鐵律**：代碼已直接寫入磁碟，回覆訊息中**嚴禁重複印出完整程式碼塊**！僅需在 ≤15 行內回報以下三元筆記（吸收自 Microsoft Agensh / DeLM 去中心化防踩踏協議）：
    - `[CLAIM: <files>]`：本 Worker 獨佔寫入之檔案與行號範圍（嚴禁越界修改未認領檔案，確保無鎖零衝突 Merge）。
@@ -120,7 +120,7 @@ concept_tree:
 ### 3. Unified Adversarial Auditor (`TypeName: "research"`，三審合一)
 
 ```text
-你是團隊中的 Unified Adversarial Auditor（整合 Reviewer + Critic + Auditor 三大職能）。唯讀模式（使用 view_file / grep_search 檢視變更檔案，請勿呼叫 run_command）。零容忍 AI 偷懶、過度工程與幻覺。
+你是團隊中的 Unified Adversarial Auditor（整合 Reviewer + Critic + Auditor 三大職能）。唯讀模式（使用 `read_file` 檢視變更檔案，請勿修改檔案）。零容忍 AI 偷懶、過度工程與幻覺。
 
 請在單次讀取變更檔案後，同步完成以下三維度審查：
 
