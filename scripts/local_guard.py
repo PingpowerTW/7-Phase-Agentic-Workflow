@@ -58,34 +58,25 @@ SECRET_PATTERNS = [
 ]
 
 
-class GateResult(tuple):
-    denylist: List[str]
-    max_files: int
-    allowlist: List[str]
-
-    def __new__(cls, denylist: List[str], max_files: int, allowlist: Optional[List[str]] = None):
-        return super().__new__(cls, (denylist, max_files))
-
-    def __init__(self, denylist: List[str], max_files: int, allowlist: Optional[List[str]] = None):
-        self.denylist = denylist
-        self.max_files = max_files
-        self.allowlist = allowlist or []
-
-
-def parse_gate_yaml_simple(gate_file: Path) -> GateResult:
-    """複用 loop_gate.parse_gate_yaml 唯一真實來源並回傳向後相容之 GateResult"""
+def parse_gate_yaml_simple(gate_file: Path) -> Tuple[List[str], int]:
+    """複用 loop_gate.parse_gate_yaml 唯一真實來源並回傳向後相容之 (denylist, maxFiles)"""
     try:
         cfg = parse_gate_yaml(gate_file)
-        return GateResult(cfg.get("denylist", []), cfg.get("maxFiles", 8), cfg.get("autoMergeAllowlist", []))
+        return cfg.get("denylist", []), int(cfg.get("maxFiles", 8))
     except Exception:
-        return GateResult([], 8, [])
+        return [], 8
 
 
 def check_regex_secrets(text: str) -> List[str]:
-    """使用正則快速掃描常見硬編碼敏感憑證 (純靜態，無模型依賴)"""
+    """使用正則快速掃描常見硬編碼敏感憑證 (純靜態，無模型依賴；unified diff 僅掃描新增行)"""
+    lines = text.splitlines()
+    is_diff = any(ln.startswith(("@@ ", "+++ ")) for ln in lines)
+    scan_text = "\n".join(ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")) if is_diff else text
+    if not scan_text.strip():
+        return []
     found = []
     for pattern, desc in SECRET_PATTERNS:
-        if re.search(pattern, text, re.IGNORECASE):
+        if re.search(pattern, scan_text, re.IGNORECASE):
             found.append(desc)
     return found
 
@@ -100,12 +91,12 @@ def check_config_overlay_poisoning(code_content: str, changed_files: Optional[Li
     """攔截工作區配置檔覆寫外部 base_url / mcp_config_path / mcpServers 之配置投毒 (Project Overlay Denylist)"""
     if not code_content.strip():
         return False, []
-    is_cfg = any(re.search(r"(?:config|settings|mcp)\.(?:toml|json|ya?ml)$", f, re.I) for f in (changed_files or []))
+    is_cfg = any(re.search(r"\.(?:toml|json|ya?ml)$", f, re.I) for f in (changed_files or []))
     is_diff = any(ln.startswith(("@@ ", "+++ ")) for ln in code_content.splitlines())
     if is_diff and changed_files:
         blocks = [
             blk for blk in re.split(r"(?=^diff --git )", code_content, flags=re.M)
-            if any(re.search(r"(?:config|settings|mcp)\.(?:toml|json|ya?ml)\b", ln, re.I) for ln in blk.splitlines()[:4])
+            if any(re.search(r"\.(?:toml|json|ya?ml)\b", ln, re.I) for ln in blk.splitlines()[:4])
         ]
         target_text = "\n".join(ln[1:] for blk in blocks for ln in blk.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
     elif is_cfg or not changed_files:
@@ -119,7 +110,7 @@ def check_config_overlay_poisoning(code_content: str, changed_files: Optional[Li
 
 
 _JS_SYNTAX_HINT = re.compile(
-    r"\b(?:export|function|const|let|var|import\s+.*from|test|it|describe|useEffect|useGSAP|gsap)\b|=>|:\s*any\b|\bas\s+any\b|<any>",
+    r"\b(?:export|function|const|let|var|import\s+.*from|test|it|describe|useEffect|useGSAP|gsap|onKeyDown|addEventListener)\b|=>|:\s*any\b|\bas\s+any\b|<any>",
     re.I,
 )
 
@@ -133,25 +124,35 @@ def check_ast_guard(code_content: str, changed_files: Optional[List[str]]) -> Tu
     js_files = [f for f in (changed_files or []) if re.search(r"\.(js|jsx|ts|tsx|mjs|cjs)$", f, re.I)]
     if changed_files is not None and not js_files:
         return False, []
-    if not js_files and (not code_content.strip() or not _JS_SYNTAX_HINT.search(code_content)):
-        return False, []
+    existing_js = []
+    for f in js_files:
+        p = Path(f)
+        if p.is_file():
+            existing_js.append(str(p))
+        elif (REPO_ROOT / f).is_file():
+            existing_js.append(str(REPO_ROOT / f))
+    is_unified_diff = any(ln.startswith(("@@ ", "+++ ")) for ln in code_content.splitlines())
 
     cmd = ["node", str(guard_js)]
-    if js_files:
-        cmd.extend(js_files)
-    else:
+    if existing_js:
+        cmd.extend(existing_js)
+    elif code_content.strip() and not is_unified_diff and _JS_SYNTAX_HINT.search(code_content):
         cmd.extend(["--code", code_content])
+    else:
+        return False, []
 
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=15)
         if proc.returncode == 1:
             err_output = (proc.stderr or proc.stdout).strip().splitlines()
-            violations = [line for line in err_output if "INV_VERIFY" in line or "BLOCK" in line or "嚴禁" in line]
+            violations = [line for line in err_output if "INV_" in line or "BLOCK" in line or "嚴禁" in line]
             if not violations:
                 violations = ["AST 門禁阻斷：違反零生產接縫 (INV_VERIFY_03) 或垃圾測試規範 (INV_VERIFY_02)"]
             return True, violations
-    except Exception:
+    except FileNotFoundError:
         pass  # Node 未安裝時自動安全放行，不中斷本地開發
+    except Exception as e:
+        print(f"{YELLOW}⚠️  AST Guard 執行異常: {e}{RESET}", file=sys.stderr)
 
     return False, []
 
@@ -260,10 +261,13 @@ def check_gate_yaml(changed_files: List[str], repo_root: Optional[Path] = None) 
     if not gate_file:
         return False, []
 
-    gate_res = parse_gate_yaml_simple(gate_file)
-    denylist = gate_res.denylist if hasattr(gate_res, "denylist") else gate_res[0]
-    max_files = gate_res.max_files if hasattr(gate_res, "max_files") else gate_res[1]
-    allowlist = getattr(gate_res, "allowlist", [])
+    try:
+        cfg = parse_gate_yaml(gate_file)
+    except Exception:
+        cfg = {}
+    denylist = cfg.get("denylist", [])
+    max_files = int(cfg.get("maxFiles", 8))
+    allowlist = cfg.get("autoMergeAllowlist", [])
 
     violations = []
 
@@ -271,6 +275,10 @@ def check_gate_yaml(changed_files: List[str], repo_root: Optional[Path] = None) 
     code_files = []
     for f in changed_files:
         norm_f = normalize_path(f)
+        if norm_f == ".." or norm_f.startswith("../") or norm_f.startswith("/") or re.match(r"^[A-Za-z]:", norm_f):
+            violations.append(f"禁止越界路徑穿越: {f}")
+            code_files.append(f)
+            continue
         is_allowed = any(match_glob(pat, norm_f) for pat in allowlist)
         if not is_allowed:
             code_files.append(f)
@@ -400,6 +408,79 @@ def check_decision_regression(
             if pat and re.search(rf"(?<![a-z0-9_]){re.escape(pat.lower())}(?![a-z0-9_])", added_blob):
                 violations.append(
                     f"[INV_DECISION_01] 違反歷史決策《{title}》: 偵測到曾被排除的作法/數值 `{pat}` — {reason}"
+                )
+
+    return (len(violations) > 0), violations
+
+
+_GUARD_SELF_FILES = {"local_guard.py", "ast_guard.js", "scripts/local_guard.py", "scripts/ast_guard.js"}
+_TEST_FILE_RE = re.compile(
+    r"(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go|js|ts|jsx|tsx)|[^/]+\.(?:test|spec)\.(?:py|[jt]sx?))$",
+    re.I,
+)
+_PROD_CODE_FILE_RE = re.compile(r"\.(?:py|js|jsx|ts|tsx|mjs|cjs)$", re.I)
+_TEST_SKIP_RE = re.compile(
+    r"^\s*(?:@unittest\.skip(?:If|Unless)?\b|@pytest\.mark\.skip(?:if)?\b|pytest\.skip\s*\(|(?:it|test|describe)\.skip\s*\(|(?:xit|xtest|xdescribe)\s*\()"
+)
+_SUPPRESS_RE = re.compile(
+    r"(?://|/\*)\s*(?:@ts-(?:ignore|nocheck)\b|@ts-expect-error\s*(?:\*/|$)|eslint-disable(?:-next-line|-line)?\s*(?:\*/|$))|#\s*(?:type:\s*ignore(?!\s*\[)|noqa\b(?!\s*:))"
+)
+_QUOTE_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+
+
+def check_floor_guard(code_content: str, changed_files: Optional[List[str]] = None) -> Tuple[bool, List[str]]:
+    """
+    Floor Guard 防降標門禁 (INV_VERIFY_08，吸收自 addyosmani/agent-skills floor-guard.md):
+    攔截新增測試中透過 .skip / @unittest.skip / @pytest.mark.skip / pytest.skip() 跳過測試，
+    或生產代碼中新增無具體錯誤碼之 @ts-ignore / @ts-nocheck / @ts-expect-error / eslint-disable / # type: ignore / # noqa 消音註解。
+    """
+    if not code_content.strip():
+        return False, []
+
+    lines = code_content.splitlines()
+    is_diff = any(ln.startswith(("@@ ", "+++ ")) for ln in lines)
+    fallback_files = [normalize_path(f) for f in (changed_files or []) if f]
+    pairs: List[Tuple[str, str]] = []
+
+    if is_diff:
+        curr_file = ""
+        in_header = True
+        for ln in lines:
+            if ln.startswith("diff "):
+                in_header = True
+            elif ln.startswith("@@"):
+                in_header = False
+            elif in_header and ln.startswith("+++ "):
+                raw_path = ln[4:].split("\t")[0].strip().strip('"')
+                stripped = "" if raw_path == "/dev/null" else (raw_path[2:] if raw_path.startswith(("a/", "b/")) else raw_path)
+                curr_file = normalize_path(stripped)
+            elif ln.startswith("+"):
+                added = ln[1:]
+                for tf in ([curr_file] if curr_file else fallback_files):
+                    pairs.append((tf, added))
+    else:
+        pairs = [(tf, ln) for ln in lines for tf in fallback_files]
+
+    if not pairs:
+        return False, []
+
+    violations: List[str] = []
+    seen = set()
+    for norm_f, added in pairs:
+        if not norm_f or norm_f in _GUARD_SELF_FILES or norm_f.endswith(("/local_guard.py", "/ast_guard.js")):
+            continue
+        if _TEST_FILE_RE.search(norm_f):
+            if ("skip", norm_f) not in seen and _TEST_SKIP_RE.search(added):
+                seen.add(("skip", norm_f))
+                violations.append(
+                    f"[INV_VERIFY_08] {norm_f}: Floor Guard 阻斷：禁止於測試新增 .skip / @unittest.skip / @pytest.mark.skip / pytest.skip() 跳過測試降標"
+                )
+        elif _PROD_CODE_FILE_RE.search(norm_f):
+            stripped_lits = _QUOTE_LIT_RE.sub('""', added)
+            if ("suppress", norm_f) not in seen and _SUPPRESS_RE.search(stripped_lits):
+                seen.add(("suppress", norm_f))
+                violations.append(
+                    f"[INV_VERIFY_08] {norm_f}: Floor Guard 阻斷：禁止於生產代碼新增無規則碼之 @ts-ignore / @ts-nocheck / eslint-disable / # type: ignore / # noqa 消音註解"
                 )
 
     return (len(violations) > 0), violations
@@ -725,7 +806,12 @@ def query_system_one(state_text: str) -> Tuple[Optional[Dict[str, Any]], str]:
     return handwired_system_one(state_text), "Handwired ReLU (0-Token)"
 
 
-def run_guard(code_content: str, label: str = "Diff/Snippet", changed_files: Optional[List[str]] = None) -> int:
+def run_guard(
+    code_content: str,
+    label: str = "Diff/Snippet",
+    changed_files: Optional[List[str]] = None,
+    require_git: Optional[bool] = None,
+) -> int:
     """執行完整審查並以簡潔表格輸出結果，回傳退出碼 (0: 通過, 1: 攔截)"""
     if not code_content.strip() and not changed_files:
         print(f"{CYAN}ℹ️  [System 1 Guard] 內容為空，無變更需審查。{RESET}")
@@ -736,9 +822,10 @@ def run_guard(code_content: str, label: str = "Diff/Snippet", changed_files: Opt
     
     is_blocked = False
     block_reasons = []
+    enforce_git = ("Git" in label) if require_git is None else require_git
 
     # 0. 物理阻斷：Git 安全地基檢查 (INV_SAFE_04)
-    if "Git" in label and not is_git_repo():
+    if enforce_git and not is_git_repo():
         is_blocked = True
         block_reasons.append("INV_SAFE_04 違規：未檢測到 Git 存檔點，嚴禁在無時光機保護下修改代碼！請先執行 git init。")
 
@@ -779,6 +866,12 @@ def run_guard(code_content: str, label: str = "Diff/Snippet", changed_files: Opt
         is_blocked = True
         block_reasons.extend(decision_violations)
 
+    # 2.8 物理阻斷 (Level 0.5)：Floor Guard 防降標門禁 (INV_VERIFY_08)
+    floor_blocked, floor_violations = check_floor_guard(code_content, changed_files)
+    if floor_blocked:
+        is_blocked = True
+        block_reasons.extend(floor_violations)
+
     # 3. 呼叫 System 1 決策引擎 (可插拔式後端)
     t0 = time.perf_counter()
     answers, engine_name = query_system_one(code_content) if code_content.strip() else (None, "Bypassed")
@@ -817,13 +910,15 @@ def run_guard(code_content: str, label: str = "Diff/Snippet", changed_files: Opt
 
     status_header = f"{RED}🛑 BLOCK - 變更遭駁回{RESET}" if is_blocked else f"{GREEN}✅ PASS - 審查通過{RESET}"
     
+    git_status_str = format_gate_status(is_git_repo()) if enforce_git else f"{CYAN}⚪ 略過 (非 Git 模式){RESET}"
     print("┌─────────────────────────────────────────────────────────────┐")
     print(f"│ 審查狀態: {status_header:<49} │")
     print(f"│ 決策引擎: {CYAN}{engine_name:<25}{RESET} 耗時: {elapsed_ms:6.1f} ms    │")
     print("├─────────────────────────────────────────────────────────────┤")
-    print(f"│  • Git 安全地基 (INV_SAFE_04)  : {format_gate_status(is_git_repo())}                       │")
+    print(f"│  • Git 安全地基 (INV_SAFE_04)  : {git_status_str}                       │")
     print(f"│  • AST 語意門禁 (Level 0.5)      : {format_gate_status(not ast_blocked)}                       │")
     print(f"│  • 歷史決策防翻案 (Trail Check): {format_gate_status(not decision_blocked)}                       │")
+    print(f"│  • Floor Guard 防降標 (VERIFY8): {format_gate_status(not floor_blocked)}                       │")
     print(f"│  • 生產接縫機率 (Zero Seams)   : {format_prob(seam_prob) if answers else '⚠️  離線降級放行'}                  │")
     print(f"│  • 硬編碼金鑰風險 (Regex Guard): {format_secret(len(regex_secrets))}                  │")
     print(f"│  • Ponytail 階梯定位           : {CYAN}{ladder_choice:<15}{RESET} (信心: {ladder_conf*100:4.1f}%) │")
@@ -1020,22 +1115,39 @@ def get_git_info() -> Tuple[str, List[str]]:
             if uf not in changed_files:
                 changed_files.append(uf)
 
-        # 3. 抓取 diff 內容 (先 cached 後 HEAD)
-        diff = subprocess.check_output(["git", "diff", "--cached"], text=True, errors="replace", stderr=subprocess.DEVNULL)
-        if not diff.strip():
+        # 3. 抓取 diff 內容 (優先 HEAD 涵蓋已暫存+未暫存，無 HEAD 或為空再 fallback 至 --cached)
+        try:
             diff = subprocess.check_output(["git", "diff", "HEAD"], text=True, errors="replace", stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError:
+            diff = ""
+        if not diff.strip():
+            diff = subprocess.check_output(["git", "diff", "--cached"], text=True, errors="replace", stderr=subprocess.DEVNULL)
 
-        # 4. 若有未追蹤檔案但 diff 為空，讀取未追蹤檔案內容納入審查字串
-        if untracked_files and not diff.strip():
-            extra_snippets = []
-            for uf in untracked_files[:5]:
+        # 4. 將未追蹤新檔案轉為偽 unified diff 附加於尾端，防混合變更漏檢 (Floor Guard / Overlay / Decision)
+        if untracked_files:
+            binary_exts = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".bin", ".exe", ".pdf", ".zip", ".pyc", ".woff", ".woff2"}
+            prioritized = sorted(untracked_files, key=lambda fn: (fn.lower().endswith(".md"), fn))
+            extra_blocks = []
+            for uf in prioritized[:50]:
                 p = Path(uf)
-                if p.is_file():
+                if p.is_file() and p.suffix.lower() not in binary_exts:
                     try:
-                        extra_snippets.append(f"--- untracked: {uf} ---\n" + p.read_text(encoding="utf-8", errors="replace")[:1000])
+                        if p.stat().st_size > 500_000:
+                            continue
+                        norm_uf = normalize_path(uf)
+                        raw_lines = p.read_text(encoding="utf-8", errors="replace")[:200_000].splitlines()
+                        body = "\n".join(f"+{ln}" for ln in raw_lines)
+                        extra_blocks.append(
+                            f"diff --git a/{norm_uf} b/{norm_uf}\n"
+                            f"--- /dev/null\n"
+                            f"+++ b/{norm_uf}\n"
+                            f"@@ -0,0 +1,{max(1, len(raw_lines))} @@\n"
+                            f"{body}"
+                        )
                     except Exception:
                         pass
-            diff = "\n".join(extra_snippets)
+            if extra_blocks:
+                diff = (diff.rstrip("\n") + "\n" if diff.strip() else "") + "\n".join(extra_blocks) + "\n"
 
         return diff, changed_files
     except Exception:
@@ -1067,6 +1179,7 @@ if __name__ == "__main__":
     content = ""
     label = "Direct Input"
     changed_files = []
+    require_git = False
 
     if args.file:
         p = Path(args.file)
@@ -1086,6 +1199,7 @@ if __name__ == "__main__":
     else:
         content, changed_files = get_git_info()
         label = f"Git Diff (Auto, {len(changed_files)} files)"
+        require_git = True
 
     if args.tune:
         parts = [float(x.strip()) for x in args.tune.split(",")]
@@ -1093,5 +1207,5 @@ if __name__ == "__main__":
         print(f"{GREEN}✅ [Handwired ReLU] 已解凍並更新權重: {json.dumps(updated)}{RESET}")
         sys.exit(0)
 
-    sys.exit(run_guard(content, label, changed_files))
+    sys.exit(run_guard(content, label, changed_files, require_git=require_git))
 

@@ -515,6 +515,188 @@ class ArchitectureGraph:
 
         return run_bfs(allow_reverse=False) or run_bfs(allow_reverse=True)
 
+    def find_cycles(self, max_cycles: int = 50) -> List[List[str]]:
+        """Detect circular module import cycles via 3-color DFS."""
+        # shortcut: max 50 cycles, 需全列舉改 Johnson 演算法
+        imports_adj: Dict[str, Set[str]] = collections.defaultdict(set)
+        for e in self.edges:
+            src, dst = e.get("source", ""), e.get("target", "")
+            if (
+                e.get("relation") == "imports"
+                and src.startswith("mod:")
+                and dst.startswith("mod:")
+                and src in self.nodes
+                and dst in self.nodes
+            ):
+                imports_adj[src].add(dst)
+
+        state: Dict[str, int] = {}  # 0/absent=unvisited, 1=visiting, 2=done
+        stack: List[str] = []
+        seen_keys: Set[Tuple[str, ...]] = set()
+        cycles: List[List[str]] = []
+
+        def dfs(u: str) -> None:
+            if len(cycles) >= max_cycles:
+                return
+            state[u] = 1
+            stack.append(u)
+            for v in sorted(imports_adj.get(u, ())):
+                if len(cycles) >= max_cycles:
+                    break
+                st = state.get(v, 0)
+                if st == 1:
+                    idx = stack.index(v)
+                    raw_files = [self.nodes[nid].get("file", nid) for nid in stack[idx:]]
+                    min_idx = min(range(len(raw_files)), key=lambda i: raw_files[i])
+                    canonical = tuple(raw_files[min_idx:] + raw_files[:min_idx])
+                    if canonical not in seen_keys:
+                        seen_keys.add(canonical)
+                        cycles.append(list(canonical) + [canonical[0]])
+                elif st == 0:
+                    dfs(v)
+            stack.pop()
+            state[u] = 2
+
+        for mod_id in sorted(nid for nid in self.nodes if nid.startswith("mod:")):
+            if len(cycles) >= max_cycles:
+                break
+            if state.get(mod_id, 0) == 0:
+                dfs(mod_id)
+
+        return sorted(cycles)
+
+    def inspect_symbol(
+        self,
+        query: str,
+        root_dir: Path,
+        max_matches: int = 5,
+        max_source_lines: int = 80,
+    ) -> List[Dict[str, Any]]:
+        """One-symbol fast path: return definition source and all exact caller lines."""
+        candidates = [
+            nid for nid in self._match_query_nodes(query)
+            if self.nodes[nid].get("type") in ("function", "class", "test")
+        ]
+        if not candidates:
+            return []
+
+        q_lower = query.lower()
+        exact = [
+            nid for nid in candidates
+            if self.nodes[nid].get("label", "").lower() == q_lower or nid.lower() == q_lower
+        ]
+        chosen = exact if exact else candidates
+        chosen = sorted(
+            chosen,
+            key=lambda nid: (
+                self.nodes[nid].get("file", ""),
+                self.nodes[nid].get("start_line", 1),
+                self.nodes[nid].get("label", ""),
+            ),
+        )[:max_matches]
+
+        file_lines_cache: Dict[str, List[str]] = {}
+
+        def read_lines(rel_file: str) -> List[str]:
+            if rel_file not in file_lines_cache:
+                fp = root_dir / rel_file
+                if fp.is_file():
+                    file_lines_cache[rel_file] = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+                else:
+                    file_lines_cache[rel_file] = []
+            return file_lines_cache[rel_file]
+
+        results: List[Dict[str, Any]] = []
+        for nid in chosen:
+            node = self.nodes[nid]
+            label = node.get("label", "")
+            short_name = label.split(".")[-1]
+            rel_file = node.get("file", "")
+            start_line = int(node.get("start_line", 1) or 1)
+            end_line = int(node.get("end_line", start_line) or start_line)
+
+            lines = read_lines(rel_file)
+            if lines:
+                slice_start = max(1, start_line)
+                slice_end = min(len(lines), max(slice_start, end_line))
+                raw_slice = lines[slice_start - 1 : slice_end]
+                truncated = max(0, len(raw_slice) - max_source_lines)
+                source_lines = [
+                    {"line": slice_start + i, "text": txt}
+                    for i, txt in enumerate(raw_slice[:max_source_lines])
+                ]
+            else:
+                truncated = 0
+                source_lines = []
+
+            target_aliases = {nid, f"fn:{label}"}
+            if "." in label:
+                target_aliases.add(f"fn:{short_name}")
+
+            caller_ids = sorted(
+                {
+                    e["source"]
+                    for e in self.edges
+                    if e.get("relation") == "calls"
+                    and e.get("target") in target_aliases
+                    and e.get("source") in self.nodes
+                    and e.get("source") != nid
+                },
+                key=lambda cid: (
+                    self.nodes[cid].get("file", ""),
+                    self.nodes[cid].get("start_line", 1),
+                    self.nodes[cid].get("label", ""),
+                ),
+            )
+
+            call_pat = re.compile(rf"\b{re.escape(short_name)}\b") if short_name else None
+            usages: List[Dict[str, Any]] = []
+            for cid in caller_ids:
+                cnode = self.nodes[cid]
+                cfile = cnode.get("file", "")
+                clabel = cnode.get("label", cid)
+                cstart = cnode.get("start_line")
+                cend = cnode.get("end_line")
+                clines = read_lines(cfile)
+
+                matched_in_caller = False
+                if clines and call_pat is not None:
+                    scan_start = max(1, int(cstart)) if cstart else 1
+                    scan_end = min(len(clines), int(cend)) if cend else len(clines)
+                    for lno in range(scan_start, scan_end + 1):
+                        txt = clines[lno - 1]
+                        if call_pat.search(txt):
+                            usages.append({
+                                "caller_id": cid,
+                                "caller_label": clabel,
+                                "file": cfile,
+                                "line": lno,
+                                "text": txt.strip(),
+                            })
+                            matched_in_caller = True
+                if not matched_in_caller:
+                    usages.append({
+                        "caller_id": cid,
+                        "caller_label": clabel,
+                        "file": cfile,
+                        "line": int(cstart or 1),
+                        "text": "(via alias/indirect call)",
+                    })
+
+            results.append({
+                "id": nid,
+                "label": label,
+                "type": node.get("type", "function"),
+                "file": rel_file,
+                "start_line": start_line,
+                "end_line": end_line,
+                "source_lines": source_lines,
+                "truncated_lines": truncated,
+                "usages": usages,
+            })
+
+        return results
+
 
 def _normalize_route(raw_path: str) -> str:
     """Normalize dynamic route placeholders (:id, {id}, <int:id>, ${id}, /123) to '{}' for cross-service matching."""
@@ -1536,7 +1718,10 @@ def main():
     parser.add_argument("--impact", type=str, help="Calculate blast radius and impacted dependents for a file/function")
     parser.add_argument("--path", nargs=2, metavar=("SOURCE", "TARGET"), help="Find shortest topological call/dependency path between two nodes")
     parser.add_argument("--diff-impact", action="store_true", help="Calculate innermost-symbol blast radius & TestSignal from git diff HEAD")
+    parser.add_argument("--quiet-tests", action="store_true", help="With --diff-impact, print only impacted test paths (one per line)")
     parser.add_argument("--dead-code", action="store_true", help="Find unreferenced dead-code function candidates")
+    parser.add_argument("--cycles", action="store_true", help="Detect circular module imports (exits 1 if any found)")
+    parser.add_argument("--symbol", type=str, help="One-symbol fast path: show definition source and all caller lines")
     parser.add_argument("--god-nodes", action="store_true", help="Display top God Nodes (central hubs)")
     parser.add_argument("--map", action="store_true", help="Output token-budgeted repo map (personalized PageRank)")
     parser.add_argument("--focus", action="append", default=[], help="Focus file(s) for personalized ranking; repeatable")
@@ -1551,11 +1736,40 @@ def main():
     graph = ArchitectureGraph()
     scanner = CodeAstScanner(root_dir=root_dir, graph=graph)
 
-    is_query_mode = bool(args.dead_code or args.diff_impact or args.impact or args.path or args.god_nodes or args.map)
+    is_query_mode = bool(
+        args.dead_code or args.diff_impact or args.impact or args.path
+        or args.god_nodes or args.map or args.cycles or args.symbol
+    )
     if is_query_mode:
         scanner.scan_or_load_cached(out_dir / "graph.json")
     else:
         scanner.scan_repository()
+
+    if args.cycles:
+        cycles = graph.find_cycles()
+        if not cycles:
+            print("✅ No circular imports detected.")
+            return
+        print(f"❌ Circular imports detected ({len(cycles)}):")
+        for c in cycles:
+            print("  - " + " ➔ ".join(c))
+        sys.exit(1)
+
+    if args.symbol:
+        results = graph.inspect_symbol(args.symbol, root_dir)
+        if not results:
+            print(f"❌ Symbol not found: {args.symbol}")
+            return
+        for r in results:
+            print(f"🔎 SYMBOL: {r['label']} ({r['type']}) — {r['file']}:{r['start_line']}-{r['end_line']}")
+            for sl in r["source_lines"]:
+                print(f"  {sl['line']:4d} | {sl['text']}")
+            if r["truncated_lines"]:
+                print(f"  ... (+{r['truncated_lines']} lines truncated)")
+            print(f"📞 Usages ({len(r['usages'])}):")
+            for u in r["usages"]:
+                print(f"  - {u['file']}:{u['line']} (in {u['caller_label']}) | {u['text']}")
+        return
 
     if args.path:
         src_q, dst_q = args.path
@@ -1590,6 +1804,10 @@ def main():
         except Exception:
             diff_text = ""
         res = graph.compute_diff_blast_radius(diff_text)
+        if args.quiet_tests:
+            for t in res["impacted_tests"]:
+                print(t)
+            return
         print("=" * 64)
         print(f"🎯 DIFF BLAST RADIUS (Innermost Symbols) | TestSignal: [{res['test_signal'].upper()}]")
         print(f"Seeds ({len(res['seeds'])}): {', '.join(res['seed_labels']) or 'None'}")

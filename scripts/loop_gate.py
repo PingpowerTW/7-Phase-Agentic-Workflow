@@ -19,6 +19,7 @@ import sys
 import os
 import re
 import fnmatch
+import posixpath
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
 
@@ -35,14 +36,26 @@ DEFAULT_GATE_PATH = REPO_ROOT / "gate.yaml" if (REPO_ROOT / "gate.yaml").exists(
 
 
 def normalize_path(path_str: str) -> str:
-    """Normalize file path to POSIX forward-slashes and clean traversal segments."""
+    """Normalize file path to POSIX forward-slashes and collapse traversal segments."""
     cleaned = path_str.replace("\\", "/").strip()
-    # Remove leading ./
-    if cleaned.startswith("./"):
-        cleaned = cleaned[2:]
+    if not cleaned:
+        return ""
     # Collapse duplicate slashes
     cleaned = re.sub(r"/+", "/", cleaned)
-    return cleaned
+    # Preserve Windows drive prefix if present
+    drive_prefix = ""
+    if re.match(r"^[A-Za-z]:(?:/|$)", cleaned):
+        drive_prefix = cleaned[:2]
+        cleaned = cleaned[2:].lstrip("/")
+        norm = posixpath.normpath(cleaned) if cleaned else ""
+        return f"{drive_prefix}/{norm}" if norm and norm != "." else f"{drive_prefix}/"
+    is_abs = cleaned.startswith("/")
+    norm = posixpath.normpath(cleaned)
+    if norm == ".":
+        return ""
+    if not is_abs and norm.startswith("./"):
+        norm = norm[2:]
+    return norm
 
 
 def match_glob(pattern: str, file_path: str) -> bool:
@@ -171,9 +184,12 @@ class LoopGateEnforcer:
         """
         violations = []
 
-        # Check 1: Denylist matching with cross-platform normalization (applies to ALL files)
+        # Check 1: Path escape & Denylist matching with cross-platform normalization (applies to ALL files)
         for path in changed_paths:
             norm_p = normalize_path(path)
+            if norm_p == ".." or norm_p.startswith("../") or norm_p.startswith("/") or re.match(r"^[A-Za-z]:", norm_p):
+                violations.append(f"Blocked path traversal outside repo: {path}")
+                continue
             for pat in self.denylist:
                 if match_glob(pat, norm_p):
                     violations.append(f"Blocked by '{pat}': {path}")
@@ -199,6 +215,8 @@ class LoopGateEnforcer:
 
         for path in changed_paths:
             norm_p = normalize_path(path)
+            if norm_p == ".." or norm_p.startswith("../") or norm_p.startswith("/") or re.match(r"^[A-Za-z]:", norm_p):
+                return False
             matched = any(match_glob(pat, norm_p) for pat in self.allowlist)
             if not matched:
                 return False

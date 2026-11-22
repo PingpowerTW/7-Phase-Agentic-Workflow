@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -257,12 +258,40 @@ def _infer_domain(target_path: str) -> str:
     return "code"
 
 
-def run_command_with_reflexion(cmd_str: str) -> int:
-    """Run a shell command, intercept failures with GEPA, and auto-evolve EXPERIENCE.md on recovery."""
+def _split_command_argv(cmd_str: str) -> List[str]:
+    is_win = sys.platform == "win32"
+    tokens = shlex.split(cmd_str, posix=not is_win)
+    return [
+        t[1:-1] if is_win and len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t
+        for t in tokens
+    ]
+
+
+def run_command_with_reflexion(cmd_str: str, use_shell: bool = False, timeout: float = 120.0) -> int:
+    """Run a command (exec-only by default, CWE-78 safe), intercept failures with GEPA, and evolve EXPERIENCE.md."""
     start_msg = f"[*] Executing target command under GEPA supervision: {cmd_str}"
     print(start_msg)
-    
-    res = subprocess.run(cmd_str, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    try:
+        target: object = cmd_str if use_shell else _split_command_argv(cmd_str)
+        if not target:
+            print("❌ Empty command.", file=sys.stderr)
+            return 2
+        res = subprocess.run(
+            target,  # type: ignore[arg-type]
+            shell=use_shell,
+            timeout=timeout,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except subprocess.TimeoutExpired:
+        print(f"❌ COMMAND TIMED OUT after {timeout}s: {cmd_str}", file=sys.stderr)
+        return 124
+    except FileNotFoundError as exc:
+        print(f"❌ COMMAND NOT FOUND: {exc}", file=sys.stderr)
+        return 127
     reflexion_json = REPO_ROOT / ".agent" / "REFLEXION.json"
     
     if res.returncode == 0:
@@ -436,7 +465,9 @@ def main():
 
     # Run subcommand
     run_parser = subparsers.add_parser("run", help="Run command and intercept errors with GEPA")
-    run_parser.add_argument("cmd", help="Shell command string to execute")
+    run_parser.add_argument("cmd", help="Command string to execute")
+    run_parser.add_argument("--shell", action="store_true", help="Explicitly opt into shell execution (default: exec without shell)")
+    run_parser.add_argument("--timeout", type=float, default=120.0, help="Command timeout in seconds (default: 120)")
 
     # Analyze subcommand
     analyze_parser = subparsers.add_parser("analyze", help="Analyze raw error text or file")
@@ -462,7 +493,7 @@ def main():
     args = parser.parse_args()
 
     if args.command == "run":
-        code = run_command_with_reflexion(args.cmd)
+        code = run_command_with_reflexion(args.cmd, use_shell=args.shell, timeout=args.timeout)
         sys.exit(code)
 
     elif args.command == "analyze":

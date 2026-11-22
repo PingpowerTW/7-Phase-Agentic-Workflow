@@ -161,8 +161,13 @@ class DAGRunner:
         if isinstance(raw_cmd, list):
             tokens = [str(t) for t in raw_cmd]
         elif isinstance(raw_cmd, str) and raw_cmd.strip():
-            # 使用 shlex 安全切分，禁止 Shell 解析次級展開
-            tokens = shlex.split(raw_cmd, posix=(sys.platform != "win32"))
+            # 使用 shlex 安全切分，禁止 Shell 解析次級展開；Windows posix=False 需剝除保留之外層引號
+            is_win = sys.platform == "win32"
+            raw_tokens = shlex.split(raw_cmd, posix=not is_win)
+            tokens = [
+                t[1:-1] if is_win and len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t
+                for t in raw_tokens
+            ]
         else:
             return []
 
@@ -274,7 +279,8 @@ class DAGRunner:
         start_all = time.perf_counter()
 
         while ts.is_active():
-            if (time.perf_counter() - start_all) > self.global_timeout:
+            remaining = self.global_timeout - (time.perf_counter() - start_all)
+            if remaining <= 0:
                 await self._abort_all("Global DAG execution timeout exceeded.")
                 raise TimeoutError(f"DAG execution exceeded global timeout of {self.global_timeout}s")
 
@@ -290,10 +296,19 @@ class DAGRunner:
             if not self._running_tasks:
                 break
 
+            remaining = self.global_timeout - (time.perf_counter() - start_all)
+            if remaining <= 0:
+                await self._abort_all("Global DAG execution timeout exceeded.")
+                raise TimeoutError(f"DAG execution exceeded global timeout of {self.global_timeout}s")
+
             done_set, _ = await asyncio.wait(
                 self._running_tasks.values(),
+                timeout=remaining,
                 return_when=asyncio.FIRST_COMPLETED
             )
+            if not done_set:
+                await self._abort_all("Global DAG execution timeout exceeded.")
+                raise TimeoutError(f"DAG execution exceeded global timeout of {self.global_timeout}s")
 
             for done_future in done_set:
                 finished_tid = None
@@ -334,9 +349,14 @@ class DAGRunner:
             await _terminate_process_tree(proc)
         self._running_subprocesses.clear()
 
-        for tid, atask in self._running_tasks.items():
+        pending = []
+        for tid, atask in list(self._running_tasks.items()):
             if not atask.done():
                 atask.cancel()
+                pending.append(atask)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._running_tasks.clear()
 
 
 def print_dag_summary(results: Dict[str, TaskResult], total_elapsed_ms: float):

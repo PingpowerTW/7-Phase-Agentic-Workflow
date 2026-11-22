@@ -39,44 +39,8 @@ REPO_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from loop_gate import normalize_path, match_glob  # noqa: E402
-
-
-def parse_simple_yaml(file_path: Path) -> Dict[str, Any]:
-    """Lightweight YAML parser for simple key-value and list configs."""
-    if not file_path.exists():
-        return {}
-
-    content = file_path.read_text(encoding="utf-8", errors="replace")
-    data: Dict[str, Any] = {}
-    current_key = None
-
-    for line in content.splitlines():
-        trimmed = line.strip()
-        if not trimmed or trimmed.startswith("#"):
-            continue
-
-        if trimmed.startswith("- ") and current_key:
-            val = trimmed[2:].strip().strip("\"'").strip()
-            if isinstance(data.get(current_key), list):
-                data[current_key].append(val)
-            continue
-
-        if ":" in trimmed:
-            k, v = trimmed.split(":", 1)
-            k = k.strip()
-            v = v.strip().strip("\"'")
-            if not v:
-                data[k] = []
-                current_key = k
-            else:
-                current_key = None
-                try:
-                    data[k] = int(v)
-                except ValueError:
-                    data[k] = v
-
-    return data
+from loop_gate import normalize_path, match_glob, parse_gate_yaml  # noqa: E402
+from local_guard import check_regex_secrets  # noqa: E402
 
 
 def get_git_changed_files(repo_root: Path) -> List[str]:
@@ -114,9 +78,10 @@ class DriftInspector:
     def __init__(self, root_dir: Optional[Path] = None):
         self.root = root_dir or REPO_ROOT
         gate_path = self.resolve_config_path("gate.yaml")
-        invariants_path = self.resolve_config_path("invariants.yaml")
-        self.gate_config = parse_simple_yaml(gate_path)
-        self.invariants_config = parse_simple_yaml(invariants_path)
+        try:
+            self.gate_config = parse_gate_yaml(gate_path) if gate_path.is_file() else {}
+        except Exception:
+            self.gate_config = {}
         self.findings: List[Dict[str, Any]] = []
 
     def resolve_config_path(self, filename: str) -> Path:
@@ -145,9 +110,18 @@ class DriftInspector:
         denylist = self.gate_config.get("denylist", [])
         max_files = int(self.gate_config.get("maxFiles", 8))
         allowlist = self.gate_config.get("autoMergeAllowlist", [])
+        norm_files = [normalize_path(f) for f in changed_files]
 
-        # 1. Denylist check
-        for f in changed_files:
+        # 1. Path escape & Denylist check
+        for f in norm_files:
+            if f == ".." or f.startswith("../") or f.startswith("/") or re.match(r"^[A-Za-z]:", f):
+                self.log_finding(
+                    rule_id="INV_SAFE_03",
+                    severity="CRITICAL",
+                    message=f"Path traversal outside repo blocked: '{f}'",
+                    file_path=f
+                )
+                continue
             for pattern in denylist:
                 if match_glob(pattern, f):
                     self.log_finding(
@@ -159,7 +133,7 @@ class DriftInspector:
 
         # 2. Max files check (excluding allowlist docs and tests)
         significant_files = [
-            f for f in changed_files
+            f for f in norm_files
             if not any(match_glob(pat, f) for pat in allowlist)
         ]
         if len(significant_files) > max_files:
@@ -182,13 +156,23 @@ class DriftInspector:
         if full_path.stat().st_size > 500_000:
             return
 
+        _DUMMY_MARKERS = ("fake", "mock", "dummy", "placeholder", "example")
         try:
             content = full_path.read_text(encoding="utf-8", errors="replace")
             for idx, line in enumerate(content.splitlines(), start=1):
-                if self.SECRET_PATTERN.search(line):
-                    # Check if line has test or placeholder markers
-                    if any(dummy in line.lower() for dummy in ["fake", "mock", "dummy", "placeholder", "example"]):
+                m = self.SECRET_PATTERN.search(line)
+                if m:
+                    val_lower = m.group(1).lower()
+                    if any(dummy in val_lower for dummy in _DUMMY_MARKERS):
                         continue
+                    self.log_finding(
+                        rule_id="INV_SAFE_01",
+                        severity="CRITICAL",
+                        message=f"Potential hardcoded secret detected at line {idx}",
+                        file_path=relative_path
+                    )
+                    break
+                if check_regex_secrets(line):
                     self.log_finding(
                         rule_id="INV_SAFE_01",
                         severity="CRITICAL",

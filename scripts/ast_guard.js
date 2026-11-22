@@ -13,6 +13,8 @@
  *    單一 `.tsx` / `.jsx` 組件不得超過 200 行（防止巨石組件技術債）。
  * 5. GSAP React StrictMode 生命週期安全 (INV_REACT_02)：
  *    在 React 組件中使用 gsap 動畫，強制使用 `useGSAP` 或 `gsap.context()`，嚴禁在裸 `useEffect` 直接呼叫 `gsap.to/from/timeline`。
+ * 6. CJK 輸入法 Enter 誤送出防呆 (INV_WEB_01)：
+ *    非測試檔在 keydown / onKeyDown 攔截 Enter 送出時，強制檢查 isComposing 或 keyCode === 229（防中文選字誤觸提交）。
  *
  * 【退出碼規範】
  * 0: PASS (全部合規)
@@ -28,8 +30,34 @@ let swc;
 try {
   swc = require('@swc/core');
 } catch (err) {
-  console.warn('⚠️  [@swc/core 未安裝] 跳過 Level 0.5 AST Guard 檢驗。');
-  process.exit(0);
+  if (err && err.code === 'MODULE_NOT_FOUND') {
+    console.warn('⚠️  [@swc/core 未安裝] 跳過 Level 0.5 AST Guard 檢驗。');
+    process.exit(0);
+  }
+  console.error(`🛑 [@swc/core 載入失敗] ${err && err.message ? err.message : err}`);
+  process.exit(2);
+}
+
+function buildByteLineStarts(source) {
+  const buf = Buffer.from(source, 'utf-8');
+  const starts = [0];
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] === 0x0a) starts.push(i + 1);
+  }
+  return starts;
+}
+
+function getLineNumberFromSpan(offset, lineStarts, baseSpanStart = 0) {
+  if (typeof offset !== 'number' || offset < 0) return 1;
+  const rel = Math.max(0, offset - baseSpanStart);
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lineStarts[mid] <= rel) low = mid + 1;
+    else high = mid - 1;
+  }
+  return high + 1;
 }
 
 function isTestFile(filePath) {
@@ -118,35 +146,30 @@ function auditFile(filePath, codeOverride = null) {
     return violations;
   }
 
-  // 1. 檢查未完工之佔位標籤 & TypeScript `any` 違規
+  // 1. 檢查註解中之未完工佔位標籤 (跳過字串與樣板字面值，避免誤報)
   const lines = content.split('\n');
-  lines.forEach((lineText, idx) => {
-    const lineNum = idx + 1;
-    const placeholderMatch = lineText.match(/\b(TODO|FIXME|XXX|PLACEHOLDER)\b\s*[:：]/i);
-    if (placeholderMatch) {
-      violations.push({
-        rule: 'INV_VERIFY_02',
-        name: 'Zero Junk Test & Placeholders',
-        file: normPath,
-        line: lineNum,
-        message: `偵測到佔位標籤 [${placeholderMatch[1]}]: 嚴禁提交未完工之佔位代碼。`
-      });
-    }
+  const lineStarts = buildByteLineStarts(content);
+  const baseSpanStart = (ast.span && typeof ast.span.start === 'number') ? ast.span.start : 0;
 
-    // INV_TS_01: 非測試檔嚴禁使用 explicit any
-    if (!isTest && isTs) {
-      const strippedComment = lineText.replace(/\/\/.*$/, '');
-      if (/(?::\s*any\b|\bas\s+any\b|<any>)/.test(strippedComment)) {
+  const commentTokenRe = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g;
+  let cm;
+  while ((cm = commentTokenRe.exec(content)) !== null) {
+    if (!cm[1]) continue;
+    const baseLine = content.slice(0, cm.index).split('\n').length;
+    const commentLines = cm[1].split('\n');
+    commentLines.forEach((cLine, cIdx) => {
+      const placeholderMatch = cLine.match(/\b(TODO|FIXME|XXX|PLACEHOLDER)\b\s*[:：]/i);
+      if (placeholderMatch) {
         violations.push({
-          rule: 'INV_TS_01',
-          name: 'Zero Any Type Pollution',
+          rule: 'INV_VERIFY_02',
+          name: 'Zero Junk Test & Placeholders',
           file: normPath,
-          line: lineNum,
-          message: `偵測到 'any' 型別污染。FIX: 請改用明確介面、泛型或 'unknown' 搭配 Type Guard / Zod Schema。`
+          line: baseLine + cIdx,
+          message: `偵測到佔位標籤 [${placeholderMatch[1]}]: 嚴禁提交未完工之佔位代碼。`
         });
       }
-    }
-  });
+    });
+  }
 
   // 1.5 INV_REACT_01 & INV_REACT_02: React 組件行數上限 (200行) 與 GSAP 安全檢查
   if (!isTest && isJsx) {
@@ -174,9 +197,56 @@ function auditFile(filePath, codeOverride = null) {
     }
   }
 
+  // 1.6 INV_WEB_01: CJK 輸入法 Enter 選字誤送出防呆 (ime-safe-enter-submit)
+  if (!isTest) {
+    const codeNoComments = content
+      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+      .replace(/(^|[^\\:])\/\/.*$/gm, '$1');
+    const codeLines = codeNoComments.split('\n');
+    const keydownRegex = /\b(?:onKeyDown|onkeydown)\b|addEventListener\s*\(\s*['"]keydown['"]/;
+    const enterCheckRegex = /(?:key|code)\s*===?\s*['"]Enter['"]|['"]Enter['"]\s*===?\s*(?:key|code)|\bcase\s+['"]Enter['"]\s*:/;
+    const imeGuardRegex = /\bisComposing\b|(?:keyCode|which)\s*===?\s*229\b|\b229\s*===?\s*(?:keyCode|which)\b|['"]Process['"]/;
+    const modifierRegex = /(?:^|[^!.\w])(?:\b[a-zA-Z_$][\w$]*\.)?\b(?:ctrlKey|metaKey|altKey)\b(?!\s*===?\s*false)/;
+    const widgetNavRegex = /\b(?:ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown)\b/;
+
+    for (let idx = 0; idx < codeLines.length; idx++) {
+      if (!enterCheckRegex.test(codeLines[idx])) continue;
+      const winText = codeLines.slice(Math.max(0, idx - 12), Math.min(codeLines.length, idx + 13)).join('\n');
+      if (
+        keydownRegex.test(winText) &&
+        !imeGuardRegex.test(winText) &&
+        !modifierRegex.test(winText) &&
+        !widgetNavRegex.test(winText)
+      ) {
+        violations.push({
+          rule: 'INV_WEB_01',
+          name: 'CJK IME Safe Enter Submit Guard',
+          file: normPath,
+          line: idx + 1,
+          message: `嚴禁在 keydown 攔截 Enter 時遺漏 CJK 輸入法組合字檢查。FIX: 請加上 if (e.isComposing || e.keyCode === 229) return; (React 請用 e.nativeEvent.isComposing)。`
+        });
+        break;
+      }
+    }
+  }
+
   // 2. 語法樹走訪
   function walk(node) {
     if (!node || typeof node !== 'object') return;
+
+    // --- 規則 A-0: INV_TS_01 (AST TsKeywordType 'any'，零字串/註解誤報) ---
+    if (!isTest && isTs && node.type === 'TsKeywordType' && node.kind === 'any') {
+      const lineNum = (node.span && typeof node.span.start === 'number')
+        ? getLineNumberFromSpan(node.span.start, lineStarts, baseSpanStart)
+        : 1;
+      violations.push({
+        rule: 'INV_TS_01',
+        name: 'Zero Any Type Pollution',
+        file: normPath,
+        line: lineNum,
+        message: `偵測到 'any' 型別污染。FIX: 請改用明確介面、泛型或 'unknown' 搭配 Type Guard / Zod Schema。`
+      });
+    }
 
     // --- 規則 A: 零生產接縫 (INV_VERIFY_03 / INV_VERIFY_04) ---
     if (!isTest) {

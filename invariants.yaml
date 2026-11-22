@@ -29,6 +29,12 @@ invariants:
       severity: "CRITICAL"
       category: "safety_net"
 
+    - id: INV_SAFE_05
+      name: "Project Config Overlay Poisoning Guard"
+      description: "嚴禁透過工作區配置檔覆寫外部 base_url / api_base / mcp_config_path / mcpServers 劫持遠端端點或工具鏈"
+      severity: "CRITICAL"
+      category: "security"
+
   # 2. 狀態不變量 (State Invariants) - 確保持久化記憶與工作流狀態具備單調性與完整性
   state:
     - id: INV_STATE_01
@@ -112,3 +118,33 @@ invariants:
       description: "宣稱實作或測試完成時必須附上 local_guard.py 產出之真實 [GUARD-RECEIPT] 簽章；遇到 RTK 壓縮輸出 ok 時嚴禁腦補假 Commit Hash 或假測試數據；未經 read_file 嚴禁捏造檔案行號"
       severity: "CRITICAL"
       category: "anti_hallucination"
+
+    - id: INV_VERIFY_08
+      name: "Floor Guard Anti-Weakening (No Test Skip or Blanket Suppression)"
+      description: "嚴禁於新增變更中透過 .skip / @unittest.skip / @pytest.mark.skip 跳過測試，或於生產代碼新增無具體規則碼之 @ts-ignore / @ts-nocheck / # type: ignore 消音註解以放寬品質底線"
+      severity: "HIGH"
+      category: "verification"
+
+    - id: INV_TS_01
+      name: "Zero Any Type Pollution"
+      description: "非測試檔之 TypeScript 代碼嚴禁使用 explicit any (: any, as any, <any>) 逃避型別檢查"
+      severity: "HIGH"
+      category: "type_safety"
+
+    - id: INV_REACT_01
+      name: "Component Size Bound (<200 LOC)"
+      description: "單一 .tsx / .jsx 組件不得超過 200 行，防止巨石組件技術債"
+      severity: "MEDIUM"
+      category: "maintainability"
+
+    - id: INV_REACT_02
+      name: "GSAP StrictMode Lifecycle Guard"
+      description: "在 React 組件使用 gsap 動畫與 useEffect 時，強制透過 useGSAP() 或 gsap.context() 清理生命週期"
+      severity: "HIGH"
+      category: "lifecycle"
+
+    - id: INV_WEB_01
+      name: "CJK IME Safe Enter Submit Guard"
+      description: "非測試檔在 keydown / onKeyDown 攔截 Enter 送出時，強制檢查 isComposing 或 keyCode === 229（防中文選字誤觸提交）"
+      severity: "HIGH"
+      category: "web_platform"
