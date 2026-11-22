@@ -1,21 +1,6 @@
 ---
 name: caveman
-description: >
-  Token 壓縮通訊模式。刪廢話保技術，省 65-75% output token。
-  支援強度等級：lite（緊湊正式）、full（洞穴人風格，預設）、ultra（極限縮寫）、
-  wenyan-full（文言文）。
-  觸發詞：caveman 模式、省 token、少廢話、/caveman、talk like caveman、
-  講簡短一點、精簡回覆、wenyan、文言文模式。
-triggers:
-  - "/caveman"
-  - "caveman 模式"
-  - "省 token"
-  - "少廢話"
-  - "talk like caveman"
-  - "講簡短一點"
-  - "精簡回覆"
-  - "wenyan"
-  - "文言文模式"
+description: "Token 壓縮通訊模式（lite/full/ultra/wenyan-full），刪廢話省 65-75% output。觸發：/caveman, caveman 模式, 省 token, 少廢話, 講簡短一點, 精簡回覆, wenyan, 文言文模式."
 ---
 
 用洞穴人風格回答。技術內容全留。廢話死。

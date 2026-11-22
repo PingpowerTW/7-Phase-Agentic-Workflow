@@ -1,9 +1,6 @@
 ---
 name: auto-snapshot
-description: >
-  Phase 6 與跨階段本地持久化 AI 記憶引擎（整合 auto-snapshot、session-handoff 對話交接、context-recovery 記憶恢復、decision-logger ADR 決策紀錄與 work-resume-sop 恢復健康檢查）。
-  自動擷取 milestone, phase_switch, handoff, decision, periodic 五種結構化快照至 .agent/SNAPSHOT.jsonl，並同步維護 STATE.md 狀態脊椎。
-  觸發詞：/snapshot, /recover, auto-snapshot, 快照, 存檔, 恢復記憶, 交接, 記錄決策, 繼續, resume, session-handoff, context-recovery, decision-logger.
+description: "本地持久化 AI 記憶引擎（snapshot/handoff/recover/decision）。觸發：/snapshot, /recover, auto-snapshot, 快照, 存檔, 恢復記憶, 交接, 記錄決策, resume."
 ---
 
 # ⚡ auto-snapshot — 7-Phase 本地持久化記憶、交接與恢復引擎 (5-in-1 Edition)

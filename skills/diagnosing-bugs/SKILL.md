@@ -1,8 +1,6 @@
 ---
 name: diagnosing-bugs
-description: >
-  Phase 1 & 4 系統化 6 階段除錯迴圈與 Bug 根因追蹤技能（整合 diagnosing-bugs、bug-tracker 嚴重度分級與 quick-fix-patterns 常見錯誤速查）。
-  觸發詞：/diagnosing-bugs, /fix, diagnose, debug this, bug-tracker, quick-fix, 除錯, 抓蟲, 效能退化.
+description: "Phase 1 & 4 系統化 6 階段除錯與 Bug 根因追蹤。觸發：/diagnosing-bugs, /fix, diagnose, debug this, bug-tracker, quick-fix, 除錯, 抓蟲, 效能退化."
 ---
 
 # 🐛 Diagnosing Bugs — 6 階段科學除錯迴圈與根因追蹤 (3-in-1 Edition)

@@ -1,9 +1,6 @@
 ---
 name: ponytail
-description: >
-  資深偷懶工程師模式與過度工程治理全集 (Ponytail All-in-One: Core Ladder + Review + Audit + Debt + Gain)。
-  強制落實精簡代碼七階梯（YAGNI → 現有重用 → 標準庫 → 原生特性 → 已裝依賴 → 單行簡潔 → 最小可行），並內建單次審查 (/ponytail-review)、全庫盤點 (/ponytail-audit)、捷徑技術債追蹤 (/ponytail-debt) 與成效記分板 (/ponytail-gain)。
-  觸發詞：/ponytail, /ponytail-review, /ponytail-audit, /ponytail-debt, /ponytail-gain, ponytail, lazy mode, 偷懶模式, 精簡代碼, 過度工程審查, 全庫瘦身, 捷徑帳本.
+description: "精簡代碼七階梯與過度工程治理全集（review/audit/debt/gain）。觸發：/ponytail, /ponytail-review, /ponytail-audit, /ponytail-debt, /ponytail-gain, ponytail, lazy mode, 偷懶模式, 精簡代碼, 全庫瘦身."
 ---
 
 # ✂️ Ponytail — 資深偷懶工程師模式與精簡治理全集 (5-in-1 Edition)

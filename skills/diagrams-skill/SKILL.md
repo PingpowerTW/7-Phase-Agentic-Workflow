@@ -1,6 +1,6 @@
 ---
 name: diagram-generator
-description: Generates professional architecture, structural, and flow diagrams using Python's 'diagrams' package, Mermaid Editorial themes, and performs reverse engineering of SQL and project structures.
+description: "Generate architecture, flow, and ERD diagrams (Python diagrams, Mermaid Editorial) and reverse-engineer SQL/codebases."
 ---
 
 # Diagram Generator Skill (with Editorial Design Budget)

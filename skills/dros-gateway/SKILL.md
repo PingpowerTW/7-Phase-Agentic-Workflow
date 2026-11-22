@@ -1,9 +1,6 @@
 ---
 name: dros-gateway
-description: >
-  DROS VajraClaw 確定性執行期安全與 Docker 治理網關技能。
-  提供微秒級 (<1μs) AST 點陣硬熔斷、W3C did:key 代理人身分通行證 (RFC-010)、SHA-256 Merkle 審計鏈與跨生態 (Antigravity/Claude/Cursor) 執行攔截。
-  觸發詞：/dros, dros-gateway, 執行期安全, 安全網關, vajraclaw, runtime guard, did:key.
+description: "DROS VajraClaw 執行期安全與 Docker 治理網關（AST 硬熔斷、did:key、Merkle 審計鏈）。觸發：/dros, dros-gateway, 執行期安全, 安全網關, vajraclaw, runtime guard, did:key."
 ---
 
 # ⚡ DROS VajraClaw — 確定性執行期安全與治理網關

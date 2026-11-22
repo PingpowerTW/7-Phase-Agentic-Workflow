@@ -1,6 +1,6 @@
 ---
 name: ollaya-decision
-description: 地端 Laya 決策模型與 Ollaya 快速推理技能。專用於毫秒級意圖路由 (Routing)、安全護欄 (Guardrails)、客訴風控分析 (Triage)、與資料分類，不消耗生成式大模型 Token。觸發詞：/decide, 意圖判斷, 安全檢查, 決策模型, laya, ollaya.
+description: "地端 Laya / Ollaya 毫秒級意圖路由與安全分類（0 大模型 Token）。觸發：/decide, 意圖判斷, 安全檢查, 決策模型, laya, ollaya."
 ---
 
 # ⚡ Ollaya & Laya 地端決策模型技能 (System 1 Decision Engine)

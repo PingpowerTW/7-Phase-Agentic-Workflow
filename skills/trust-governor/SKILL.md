@@ -1,10 +1,6 @@
 ---
 name: trust-governor
-description: >
-  基於 BTC 熱力學信度校準與 SHARS (ICML 2026) 逐段拒絕採樣的雙軌防幻覺治理技能。
-  宏觀透過閉式熱力學公式 T = PPV * exp(-σ_calib * T_comp) 評估候選解並在 T < 0.65 時主動棄權；
-  微觀透過原子事實拆解 (Atomic Claims) 與動態重寫 (Dynamic Rewriting)，在步驟級即時阻斷幻覺滾雪球 (Hallucination Snowballing)。
-  觸發詞：/trust, trust-governor, 防幻覺, 信度校準, btc, shars, rejection-sampling, 困惑即停.
+description: "BTC 熱力學信度校準 (T<0.65 棄權) 與 SHARS 逐段防幻覺治理。觸發：/trust, trust-governor, 防幻覺, 信度校準, btc, shars, rejection-sampling, 困惑即停."
 ---
 
 # 🧠 Trust Governor — 熱力學行為信任與 SHARS 逐段防雪崩治理層

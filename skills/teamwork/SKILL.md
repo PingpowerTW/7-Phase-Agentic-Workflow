@@ -1,6 +1,6 @@
 ---
 name: teamwork
-description: "5-Role Quality League v3.3 (Manual Trigger Only, NCM Concept Tree, Direct Surgical Write, 0-Token Pre-Sieve & Unified 3-in-1 Adversarial Audit)"
+description: "5-Role Quality League v3.3 (Manual only: /teamwork). NCM Concept Tree, Direct Write, 0-Token Sieve & 3-in-1 Audit."
 ---
 
 # Teamwork v3.3 — 多代理人品質保證協作（零雙倍手抄 ＋ 三審合一省額度版）

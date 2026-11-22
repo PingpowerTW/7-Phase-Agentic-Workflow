@@ -1,9 +1,6 @@
 ---
 name: test-audit
-description: >
-  Phase 4 & 5 測試驅動開發 (TDD) 與測試品質稽核全集（整合 test-audit、tdd 垂直切片紅綠循環與 testing 策略）。
-  提供垂直切片 TDD 迴圈、新增測試門禁四問 (Authoring Gate)、15 種垃圾模式掃描 (Junk Patterns)、零生產接縫原則 (No Production Seams)、先紅後綠驗證與戰役級測試修剪 (Campaign Mode)。
-  觸發詞：/test-audit, /tdd, test-audit, tdd, red-green-refactor, 測試稽核, 清理測試, 垃圾測試, 測試重構, 撰寫測試.
+description: "Phase 4 & 5 垂直切片 TDD、門禁四問、15 種垃圾測試掃描、零生產接縫與修剪。觸發：/test-audit, /tdd, test-audit, tdd, red-green-refactor, 測試稽核, 清理測試, 測試重構, 撰寫測試."
 ---
 
 # 🧪 Test Audit & TDD — 垂直切片紅綠開發與測試品質稽核指南 (3-in-1 Edition)

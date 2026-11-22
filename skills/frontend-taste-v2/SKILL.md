@@ -1,8 +1,6 @@
 ---
 name: design-taste-frontend
-description: >
-  Phase 3 & 4 反罐頭前端視覺、互動與 UX 設計總擎（整合 frontend-taste-v2、frontend-design、persona-frontend-expert，並內建 gsap-motion 動效、cinematic-ui 電影光影、landing-page-architect 高轉換落地頁與 ux-audit 量化審查按需參考庫）。
-  觸發詞：frontend-taste-v2, frontend-design, gsap, cinematic-ui, landing-page, ux-audit, 前端設計, 落地頁, 網頁改版.
+description: "Phase 3 & 4 反罐頭前端視覺/互動總擎（含 gsap-motion, cinematic-ui, landing-page-architect, ux-audit）。觸發：frontend-taste-v2, frontend-design, gsap, cinematic-ui, landing-page, ux-audit, 前端設計, 落地頁, 網頁改版."
 ---
 
 # 🎨 tasteskill: Anti-Slop Frontend & UX Engine (8-in-1 Modular Architecture)

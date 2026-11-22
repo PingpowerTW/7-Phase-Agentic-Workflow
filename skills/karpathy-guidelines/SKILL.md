@@ -1,9 +1,6 @@
 ---
 name: karpathy-guidelines
-description: >
-  LLM coding 行為矯正與 Phase 0/3 規格反詰問守則（整合 karpathy-guidelines、grilling 壓力測試式需求追問與 project-planner 里程碑拆解）。
-  防止 AI 過度假設、過度工程化、動到不該動的 code。
-  觸發詞：/spec, /grill, grilling, project-planner, karpathy-guidelines, 精準開刀, 困惑即停, 壓力測試追問.
+description: "Phase 0/3 LLM 寫碼防過度假設、規格反詰問與里程碑拆解。觸發：/spec, /grill, grilling, project-planner, karpathy-guidelines, 精準開刀, 困惑即停, 壓力測試追問."
 ---
 
 # 🧠 Karpathy Guidelines & Phase 0/3 Spec Grilling — LLM 行為矯正核心 (3-in-1 Edition)

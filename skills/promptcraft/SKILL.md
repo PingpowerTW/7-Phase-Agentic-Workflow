@@ -1,11 +1,6 @@
 ---
 name: promptcraft
-description: >
-  高階 LLM 提示詞工程、結構化編排、Meta-Prompting 與 Agentic 認知範式框架。
-  遵循「提示詞即代碼 (Prompt as Code)」理念，提供 5 階段提示詞工程流水線：
-  需求解構 (Deconstruct) → 特徵提取 (Extract) → 結構化生成 (Generate XML/Markdown) → Token 語意壓縮 (Compress) → LLM-as-a-Judge 閉環驗證 (Verify)。
-  並內建 Plan-and-Execute、Reflexion 自我反思與 Meta-Prompting 自動優化能力。
-  觸發詞：/promptcraft, promptcraft, 優化提示詞, 寫提示詞, 系統提示詞, 壓縮提示詞, prompt engineering, 提示詞優化, meta-prompting.
+description: "提示詞工程流水線、語意壓縮、Plan-and-Execute 與 Meta-Prompting。觸發：/promptcraft, promptcraft, 優化提示詞, 寫提示詞, 系統提示詞, 壓縮提示詞, prompt engineering, meta-prompting."
 ---
 
 # PromptCraft — 高階 LLM 提示詞工程與 Agentic 認知架構

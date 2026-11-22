@@ -5,6 +5,8 @@ Pure Python unittest standard library.
 """
 
 import sys
+import io
+import contextlib
 import unittest
 import tempfile
 import shutil
@@ -27,6 +29,9 @@ from local_guard import (
 class TestLocalGuard(unittest.TestCase):
 
     def setUp(self):
+        self._stdout_cm = contextlib.redirect_stdout(io.StringIO())
+        self._stdout_cm.__enter__()
+        self.addCleanup(self._stdout_cm.__exit__, None, None, None)
         self.test_dir = Path(tempfile.mkdtemp(prefix="local_guard_test_"))
         self.gate_yaml = self.test_dir / "gate.yaml"
         self.gate_yaml.write_text(

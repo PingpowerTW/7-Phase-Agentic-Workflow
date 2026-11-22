@@ -1,9 +1,6 @@
 ---
 name: context-pruner
-description: >
-  長任務上下文主動清理、SelfCompact 第一性原理自適應壓縮與 8 刻面可審計熱蒸餾技能（整合 context-pruner 與 context-compressor）。
-  透過 C1-C2-C3-N1 探針阻斷卡死壓縮，產出 8 大核心刻面膠囊與遺失審計報告 (Loss Report)，並聯動 auto-snapshot 持久化交接。
-  觸發詞：/prune, /compact, /clean-context, /distill, 整理上下文, 上下文清理, 壓縮上下文, 記憶蒸餾, 上下文膠囊, context-compressor.
+description: "長任務上下文清理、SelfCompact 壓縮與 8 刻面熱蒸餾。觸發：/prune, /compact, /clean-context, /distill, 整理上下文, 壓縮上下文, 記憶蒸餾, 上下文膠囊, context-compressor."
 ---
 
 # 🧹 Context Pruner & SelfCompact — 上下文熱蒸餾與雙向節流引擎 (2-in-1 Edition)

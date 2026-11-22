@@ -1,6 +1,6 @@
 ---
 name: agy-studio
-description: "7-Role Collaborative Fullstack Studio v3.3 (Manual Trigger Only, NCM Concept Tree, Ponytail 7-Tier Ladder, Direct Surgical Write, 0-Token Pre-Sieve & Unified 3-in-1 Adversarial Audit)"
+description: "7-Role Fullstack Studio v3.3 (Manual only: /agy, /agy-studio). NCM Concept Tree, Ponytail, Direct Write, 0-Token Sieve & 3-in-1 Audit."
 ---
 
 # AGY Full-Stack Studio v3.3 — 全端開發團隊（Ponytail 整合 ＋ 零雙倍手抄 ＋ 三審合一省額度版）

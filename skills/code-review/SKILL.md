@@ -1,8 +1,6 @@
 ---
 name: code-review
-description: >
-  Phase 5 全維度程式碼審查技能（整合通用審查、防禦性編程 defensive-coding、資安與密鑰掃描 security/secret-scanner、架構檢查 architecture-checklist 與 Ponytail 過度工程獵殺）。
-  觸發詞：/review, code-review, 程式碼審查, defensive-coding, 資安審查, secret-scanner, architecture-checklist, 全域掃描矩陣.
+description: "Phase 5 六維度程式碼審查（正確性/防禦性/OWASP 密鑰/架構/Ponytail/Anti-Slop）。觸發：/review, code-review, 程式碼審查, defensive-coding, 資安審查, secret-scanner, architecture-checklist, 全域掃描矩陣."
 ---
 
 # 🔍 Code Review — Phase 5 全維度對抗審查 (6-in-1 Unified Edition)
