@@ -136,6 +136,20 @@ Last run: {now_iso}
         rules = [f["rule_id"] for f in res["findings"]]
         self.assertIn("INV_STATE_01", rules)
 
+    def test_traversal_path_and_comment_example_bypass_blocked(self):
+        """traversal paths cannot hide behind allowlist, and '# example' comment cannot bypass secret scan."""
+        secret_file = self.test_dir / "real_with_comment.py"
+        secret_file.write_text('API_KEY = "sk-' + 'live1234567890abcdef123456"  # example\n', encoding="utf-8")
+
+        inspector = DriftInspector(root_dir=self.test_dir)
+        res = inspector.audit(target_files=["docs/../real_with_comment.py", "docs/../a.py", "docs/../b.py", "docs/../c.py"])
+        rules = [f["rule_id"] for f in res["findings"]]
+        self.assertIn("INV_SCOPE_01", rules)
+
+        res2 = inspector.audit(target_files=["real_with_comment.py"])
+        rules2 = [f["rule_id"] for f in res2["findings"]]
+        self.assertIn("INV_SAFE_01", rules2)
+
 
 if __name__ == "__main__":
     unittest.main()

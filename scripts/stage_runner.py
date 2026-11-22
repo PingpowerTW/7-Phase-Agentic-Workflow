@@ -43,11 +43,22 @@ HUNK_RE = re.compile(
 
 
 def _safe_rel_path(raw_path: str) -> Optional[Path]:
-    norm_rel = Path(raw_path.strip().strip("`'\"").replace("\\", "/").lstrip("/"))
-    if ".." in norm_rel.parts:
+    cleaned = raw_path.strip().strip("`'\"").replace("\\", "/")
+    if not cleaned or cleaned.startswith("/") or re.match(r"^[A-Za-z]:", cleaned):
+        print(f"[BLOCK] 拒絕絕對或磁碟機路徑: {raw_path}", file=sys.stderr)
+        return None
+    norm_rel = Path(cleaned)
+    if norm_rel.is_absolute() or norm_rel.drive or ".." in norm_rel.parts:
         print(f"[BLOCK] 拒絕非法路徑穿越: {raw_path}", file=sys.stderr)
         return None
     return norm_rel
+
+
+def _is_within_staging(dest: Path) -> bool:
+    try:
+        return dest.resolve().is_relative_to(STAGING_DIR.resolve())
+    except ValueError:
+        return False
 
 
 def apply_surgical_patch(original_text: str, patch_body: str, file_label: str) -> Tuple[bool, str, List[str]]:
@@ -104,6 +115,9 @@ def extract_and_stage(markdown_text: str, clean: bool = False) -> Tuple[bool, Li
             patch_errors.append(f"[STAGE BLOCK] 非法路徑穿越已攔截: {match.group(1).strip()}")
             continue
         dest = STAGING_DIR / norm_rel
+        if not _is_within_staging(dest):
+            patch_errors.append(f"[STAGE BLOCK] 沙盒邊界逃逸已攔截: {match.group(1).strip()}")
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(match.group(2) + "\n", encoding="utf-8")
         if norm_rel not in staged_files:
@@ -117,6 +131,9 @@ def extract_and_stage(markdown_text: str, clean: bool = False) -> Tuple[bool, Li
             continue
 
         staged_target = STAGING_DIR / norm_rel
+        if not _is_within_staging(staged_target):
+            patch_errors.append(f"[STAGE BLOCK] 沙盒邊界逃逸已攔截: {match.group(1).strip()}")
+            continue
         workspace_target = REPO_ROOT / norm_rel
 
         if staged_target.is_file():

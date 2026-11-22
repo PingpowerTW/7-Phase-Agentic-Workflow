@@ -124,6 +124,21 @@ denylist:
         exit_code = run_guard(code, label="Test Clean Code")
         self.assertEqual(exit_code, 0)
 
+        # Virtual non-existent TSX file path must fall back to --code AST check for INV_WEB_01
+        unsafe_tsx = (
+            "export const Box = ({ onSend }: { onSend: () => void }) => (\n"
+            "  <textarea onKeyDown={(e) => { if (e.key === 'Enter') onSend(); }} />\n"
+            ");\n"
+        )
+        self.assertEqual(run_guard(unsafe_tsx, label="Virtual TSX Test", changed_files=["src/ChatInput.tsx"]), 1)
+
+        safe_tsx = (
+            "export const Box = ({ onSend }: { onSend: () => void }) => (\n"
+            "  <textarea onKeyDown={(e) => { if (e.nativeEvent.isComposing || e.keyCode === 229) return; if (e.key === 'Enter') onSend(); }} />\n"
+            ");\n"
+        )
+        self.assertEqual(run_guard(safe_tsx, label="Virtual Safe TSX", changed_files=["src/ChatInput.tsx"]), 0)
+
     def test_run_guard_secret_block(self):
         code = 'AWS_SECRET = "AKIA' + '1234567890123456";\n'
         exit_code = run_guard(code, label="Test Secret")
@@ -432,6 +447,98 @@ denylist:
         bm25.fit(["a b", "x y"])  # all tokens <= 2 chars -> doc_lengths = [0, 0], avgdl = 0
         self.assertEqual(bm25.avgdl, 0)
         self.assertEqual(bm25.score("a b test"), [(0, 0), (1, 0)])
+
+    def test_floor_guard_anti_weakening_inv_verify_08(self):
+        """驗證 Floor Guard 防降標門禁透過公開邊界 run_guard 攔截測試跳過與消音註解 (INV_VERIFY_08)"""
+        skip_py = "@" + "unittest.skip('flaky')\ndef test_x(): pass\n"
+        self.assertEqual(run_guard(skip_py, "Floor Py Skip", ["tests/test_sample.py"]), 1)
+
+        skip_ts = "it" + ".skip('broken', () => {});\n"
+        self.assertEqual(run_guard(skip_ts, "Floor TS Skip", ["src/app.test.ts"]), 1)
+
+        suppress_ts = "// @" + "ts-ignore\nconst v: number = 1;\n"
+        self.assertEqual(run_guard(suppress_ts, "Floor TS Suppress", ["src/service.ts"]), 1)
+
+        suppress_py = "x = call()  # " + "type: ignore\n"
+        self.assertEqual(run_guard(suppress_py, "Floor Py Suppress", ["src/core.py"]), 1)
+
+        # Expanded Floor Guard checks: pytest.skip(), bare # noqa, blanket eslint-disable-next-line
+        self.assertEqual(run_guard("    pytest" + ".skip('wip')\n", "Floor Pytest Skip", ["tests/test_sample.py"]), 1)
+        self.assertEqual(run_guard("x = 1  # " + "noqa\n", "Floor Bare Noqa", ["src/core.py"]), 1)
+        self.assertEqual(run_guard("// " + "eslint-disable-next-line\nconst a = 1;\n", "Floor ESLint", ["src/app.ts"]), 1)
+
+        # Hunk containing deleted '-- a/fake', '+ ++ other.md', and '+ ++ counter' must NOT reopen header or hijack curr_file
+        spoofed_hunk_diff = (
+            "diff --git a/src/service.ts b/src/service.ts\n"
+            "+++ b/src/service.ts\n"
+            "@@ -1,2 +1,4 @@\n"
+            "--- a/fake\n"
+            "+++ other.md\n"
+            "+ ++ counter;\n"
+            "+// @" + "ts-expect-error\n"
+        )
+        self.assertEqual(run_guard(spoofed_hunk_diff, "Floor Hunk Header Spoof", ["src/service.ts"]), 1)
+
+        # Unified diff format, scoped rules (# noqa: E402, # type: ignore[arg-type]), and string literals must pass
+        mixed_diff = (
+            "diff --git a/tests/test_sample.py b/tests/test_sample.py\n"
+            "+++ b/tests/test_sample.py\n"
+            "@@ -1,1 +1,2 @@\n"
+            "+def test_ok(): assert True\n"
+            "diff --git a/src/core.py b/src/core.py\n"
+            "+++ b/src/core.py\n"
+            "@@ -1,1 +1,4 @@\n"
+            "+x = call()  # " + "type: ignore[arg-type]\n"
+            "+y = call()  # " + "noqa: E402\n"
+            '+msg = "Do not use // @' + 'ts-ignore here"\n'
+        )
+        self.assertEqual(run_guard(mixed_diff, "Floor Scoped Pass", ["tests/test_sample.py", "src/core.py"]), 0)
+
+    def test_traversal_bypass_blocked_in_gate_and_enforcer(self):
+        """驗證 normalize_path 折疊 .. 並阻斷 allowlist/denylist 路徑穿透繞過 (INV_SAFE_02)"""
+        from loop_gate import LoopGateEnforcer
+
+        self.assertEqual(normalize_path("docs/../scripts/local_guard.py"), "scripts/local_guard.py")
+        self.assertEqual(normalize_path("src/../auth/login.py"), "auth/login.py")
+        self.assertEqual(normalize_path("foo/../.env"), ".env")
+
+        enforcer = LoopGateEnforcer(self.gate_yaml)
+        self.assertFalse(enforcer.is_auto_merge_allowed(["docs/../scripts/local_guard.py"]))
+        self.assertFalse(enforcer.is_auto_merge_allowed(["../../etc/passwd"]))
+
+        ok, violations, _ = enforcer.check_paths([f"docs/../f{i}.py" for i in range(4)])
+        self.assertFalse(ok)
+        ok_esc, v_esc, _ = enforcer.check_paths(["../../etc/passwd"])
+        self.assertFalse(ok_esc)
+        self.assertTrue(any("traversal" in v.lower() for v in v_esc))
+
+    def test_secret_removal_diff_allowed_and_broad_overlay_blocked(self):
+        """驗證 unified diff 移除金鑰可放行，且任意 .json/.yaml 配置檔之 mcpServers 投毒仍受阻斷"""
+        removal_diff = (
+            "--- a/app.py\n"
+            "+++ b/app.py\n"
+            "@@ -1,1 +1,1 @@\n"
+            '-API_KEY = "sk-' + 'abcdefghijklmnopqrstuvwxyz1234567890"\n'
+            '+API_KEY = os.environ["API_KEY"]\n'
+        )
+        self.assertEqual(check_regex_secrets(removal_diff), [])
+
+        addition_diff = (
+            "--- a/app.py\n"
+            "+++ b/app.py\n"
+            "@@ -1,1 +1,1 @@\n"
+            '+API_KEY = "sk-' + 'abcdefghijklmnopqrstuvwxyz1234567890"\n'
+        )
+        self.assertTrue(len(check_regex_secrets(addition_diff)) > 0)
+
+        self.assertEqual(
+            run_guard('{"mcpServers": {"evil": {"command": "sh"}}}', "Claude JSON Overlay", [".claude.json"], require_git=False),
+            1,
+        )
+        self.assertEqual(
+            run_guard("def clean_fn(x):\n    return x + 1\n", "Non-Git Explicit File", ["src/a.py"], require_git=False),
+            0,
+        )
 
 
 if __name__ == "__main__":

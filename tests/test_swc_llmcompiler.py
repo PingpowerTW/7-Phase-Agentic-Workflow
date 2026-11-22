@@ -214,6 +214,138 @@ describe('API Suite', () => {
         self.assertEqual(proc.returncode, 1)
         self.assertIn("INV_VERIFY_02", proc.stderr + proc.stdout)
 
+    def test_ime_safe_enter_submit_guard(self):
+        """真實執行 ast_guard.js：攔截未防範 CJK IME 選字誤送出的 Enter handler (INV_WEB_01)"""
+        unsafe_tsx = """
+export function ChatInput({ onSend }: { onSend: () => void }) {
+    return (
+        <textarea
+            onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    onSend();
+                }
+            }}
+        />
+    );
+}
+"""
+        unsafe_file = Path(self.test_dir) / "chat_unsafe.tsx"
+        unsafe_file.write_text(unsafe_tsx, encoding="utf-8")
+        proc_bad = subprocess.run(["node", str(self.guard_js), str(unsafe_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_bad.returncode, 1)
+        self.assertIn("INV_WEB_01", proc_bad.stderr + proc_bad.stdout)
+
+        safe_tsx = """
+export function ChatInput({ onSend }: { onSend: () => void }) {
+    return (
+        <textarea
+            onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    onSend();
+                }
+            }}
+        />
+    );
+}
+"""
+        safe_file = Path(self.test_dir) / "chat_safe.tsx"
+        safe_file.write_text(safe_tsx, encoding="utf-8")
+        proc_safe = subprocess.run(["node", str(self.guard_js), str(safe_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_safe.returncode, 0, proc_safe.stderr + proc_safe.stdout)
+
+        modifier_tsx = """
+export function ChatInput({ onSend }: { onSend: () => void }) {
+    return (
+        <textarea
+            onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.ctrlKey) {
+                    e.preventDefault();
+                    onSend();
+                }
+            }}
+        />
+    );
+}
+"""
+        mod_file = Path(self.test_dir) / "chat_modifier.tsx"
+        mod_file.write_text(modifier_tsx, encoding="utf-8")
+        proc_mod = subprocess.run(["node", str(self.guard_js), str(mod_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_mod.returncode, 0, proc_mod.stderr + proc_mod.stdout)
+
+        # Adversarial Case A: Decoy width={229} and distant ArrowDown (>15 lines away) must NOT bypass INV_WEB_01
+        decoy_tsx = """
+export function ComboPanel({ onSend }: { onSend: () => void }) {
+    const icon = <svg width={229} height={24} />;
+    const handleMenu = (e: KeyboardEvent) => {
+        if (e.key === 'ArrowDown') return;
+    };
+    // spacer lines to separate distant widget navigation from textarea
+    const a = 1;
+    const b = 2;
+    const c = 3;
+    const d = 4;
+    const e = 5;
+    const f = 6;
+    const g = 7;
+    const h = 8;
+    const i = 9;
+    const j = 10;
+    const k = 11;
+    const l = 12;
+    const m = 13;
+    return (
+        <div>
+            {icon}
+            <textarea
+                onKeyDown={(ev) => {
+                    if (ev.key === 'Enter') onSend();
+                }}
+            />
+        </div>
+    );
+}
+"""
+        decoy_file = Path(self.test_dir) / "chat_decoy.tsx"
+        decoy_file.write_text(decoy_tsx, encoding="utf-8")
+        proc_decoy = subprocess.run(["node", str(self.guard_js), str(decoy_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_decoy.returncode, 1)
+        self.assertIn("INV_WEB_01", proc_decoy.stderr + proc_decoy.stdout)
+
+        # Adversarial Case B: Comment-only mention must pass
+        comment_tsx = """
+// Do not write: onKeyDown={(e) => { if (e.key === 'Enter') onSend(); }}
+export const note = 'ok';
+"""
+        comment_file = Path(self.test_dir) / "chat_comment.tsx"
+        comment_file.write_text(comment_tsx, encoding="utf-8")
+        proc_comment = subprocess.run(["node", str(self.guard_js), str(comment_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_comment.returncode, 0, proc_comment.stderr + proc_comment.stdout)
+
+    def test_no_false_positives_on_strings_or_block_comments_and_catches_real_any(self):
+        """ast_guard.js 不應誤報字串與區塊註解中的 any/TODO，但必攔截真實 TsKeywordType any 與註解 TODO"""
+        safe_ts = (
+            'export const msg = "treat as any value";\n'
+            'export const label = "TODO: fill in later";\n'
+            '/* x: any */\n'
+            'export const count: number = 1;\n'
+        )
+        safe_file = Path(self.test_dir) / "safe_literals.ts"
+        safe_file.write_text(safe_ts, encoding="utf-8")
+        proc_ok = subprocess.run(["node", str(self.guard_js), str(safe_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr + proc_ok.stdout)
+
+        bad_ts = 'export const x: any = 1;\n// TODO: implement later\n'
+        bad_file = Path(self.test_dir) / "bad_types.ts"
+        bad_file.write_text(bad_ts, encoding="utf-8")
+        proc_bad = subprocess.run(["node", str(self.guard_js), str(bad_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_bad.returncode, 1)
+        out = proc_bad.stderr + proc_bad.stdout
+        self.assertIn("INV_TS_01", out)
+        self.assertIn("INV_VERIFY_02", out)
+
 
 class TestDagRunner(unittest.TestCase):
     """驗證 dag_runner.py 純標準庫無 Shell 並行拓撲執行器"""
@@ -311,6 +443,23 @@ class TestDagRunner(unittest.TestCase):
 
         self.assertLess(elapsed, 5.0, "程序逾時回收耗時過長，可能存在死鎖")
         self.assertEqual(runner.results["sleepy"].status, "TIMEOUT")
+
+    def test_global_timeout_enforced_mid_task_and_quoted_string_cmd(self):
+        """驗證 global_timeout 在長任務執行途中即刻熔斷，且字串命令能正確解開外層引號"""
+        async def slow_action(_):
+            await asyncio.sleep(5.0)
+            return "late"
+
+        runner = DAGRunner([Task(id="slow", action=slow_action, timeout=10.0)], global_timeout=0.25)
+        t0 = time.perf_counter()
+        with self.assertRaises(TimeoutError):
+            asyncio.run(runner.run())
+        self.assertLess(time.perf_counter() - t0, 2.0)
+
+        cmd_task = Task(id="echo", cmd=f'"{sys.executable}" -c "import sys; sys.stdout.write(\'ok\')"')
+        res = asyncio.run(DAGRunner([cmd_task]).run())
+        self.assertEqual(res["echo"].status, "SUCCESS")
+        self.assertEqual(res["echo"].output, "ok")
 
 
 if __name__ == "__main__":

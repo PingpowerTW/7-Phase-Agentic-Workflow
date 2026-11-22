@@ -7,6 +7,7 @@ Pure Python standard library unittest.
 import os
 import sys
 import math
+import subprocess
 import unittest
 import tempfile
 import shutil
@@ -412,6 +413,65 @@ class UserService {}
         loaded_after_change = s3.scan_or_load_cached(cache_file)
         self.assertFalse(loaded_after_change)
         self.assertIn("fn:mod2.py::world", g3.nodes)
+
+    def test_find_cycles_detects_circular_imports_and_cli_exit_code(self):
+        (self.test_dir / "a.py").write_text("import b\n", encoding="utf-8")
+        (self.test_dir / "b.py").write_text("import a\n", encoding="utf-8")
+        (self.test_dir / "c.py").write_text("import d\n", encoding="utf-8")
+        (self.test_dir / "d.py").write_text("x = 1\n", encoding="utf-8")
+
+        scanner = CodeAstScanner(self.test_dir, self.graph)
+        scanner.scan_repository()
+        self.assertEqual(self.graph.find_cycles(), [["a.py", "b.py", "a.py"]])
+
+        loop_script = SCRIPTS_DIR / "loop_graph.py"
+        res_fail = subprocess.run(
+            [sys.executable, str(loop_script), "--root", str(self.test_dir), "--cycles"],
+            capture_output=True, text=True, encoding="utf-8"
+        )
+        self.assertEqual(res_fail.returncode, 1)
+        self.assertIn("a.py", res_fail.stdout)
+
+        (self.test_dir / "b.py").write_text("x = 2\n", encoding="utf-8")
+        res_ok = subprocess.run(
+            [sys.executable, str(loop_script), "--root", str(self.test_dir), "--cycles"],
+            capture_output=True, text=True, encoding="utf-8"
+        )
+        self.assertEqual(res_ok.returncode, 0)
+
+    def test_inspect_symbol_returns_definition_and_caller_lines(self):
+        (self.test_dir / "lib.py").write_text(
+            "def calc_fee(x):\n    return x * 2\n",
+            encoding="utf-8",
+        )
+        (self.test_dir / "app.py").write_text(
+            "from lib import calc_fee\n\ndef run():\n    return calc_fee(100)\n",
+            encoding="utf-8",
+        )
+
+        scanner = CodeAstScanner(self.test_dir, self.graph)
+        scanner.scan_repository()
+        res = self.graph.inspect_symbol("calc_fee", self.test_dir)
+        self.assertEqual(len(res), 1)
+        item = res[0]
+        self.assertEqual(item["file"], "lib.py")
+        self.assertTrue(any("def calc_fee(x):" in sl["text"] for sl in item["source_lines"]))
+        self.assertEqual(len(item["usages"]), 1)
+        self.assertEqual(item["usages"][0]["file"], "app.py")
+        self.assertEqual(item["usages"][0]["line"], 4)
+        self.assertEqual(item["usages"][0]["caller_label"], "run")
+        self.assertIn("calc_fee(100)", item["usages"][0]["text"])
+
+    def test_diff_impact_quiet_tests_cli(self):
+        (self.test_dir / "m.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+        loop_script = SCRIPTS_DIR / "loop_graph.py"
+        res = subprocess.run(
+            [sys.executable, str(loop_script), "--root", str(self.test_dir), "--diff-impact", "--quiet-tests"],
+            capture_output=True, text=True, encoding="utf-8"
+        )
+        self.assertEqual(res.returncode, 0)
+        self.assertNotIn("===", res.stdout)
+        self.assertNotIn("DIFF BLAST RADIUS", res.stdout)
 
 
 if __name__ == "__main__":

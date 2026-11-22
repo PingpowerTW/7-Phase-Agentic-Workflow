@@ -342,7 +342,7 @@ def main():
         print(f"[*] No frontend files (.html, .jsx, .tsx, .vue, .svelte, .css) found in: {target_path}")
         sys.exit(0)
 
-    failed_any = False
+    failed_any = any(r.score < args.threshold for r in reports)
 
     if args.json:
         data = [
@@ -378,9 +378,6 @@ def main():
                     if v.suggestion:
                         print(f"        💡 Suggestion: {v.suggestion}")
             print("-" * 60)
-
-            if r.score < args.threshold:
-                failed_any = True
 
     if args.check and failed_any:
         print(f"[FAIL] One or more files failed anti-slop threshold ({args.threshold}).", file=sys.stderr)

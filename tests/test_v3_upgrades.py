@@ -182,6 +182,36 @@ class TestV3WorkflowUpgrades(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(len(staged), 0)
 
+        for drive_path in ("C:/Windows/Temp/evil.txt", "D:\\evil.py", "/etc/passwd"):
+            drive_md = f"### FILE: {drive_path}\n```text\nevil\n```\n"
+            ok_d, staged_d, errs_d = stage_runner.extract_and_stage(drive_md, clean=False)
+            self.assertFalse(ok_d, f"Expected block for {drive_path}")
+            self.assertEqual(len(staged_d), 0)
+            self.assertTrue(any("STAGE BLOCK" in e for e in errs_d))
+
+    def test_ui_audit_json_check_exits_nonzero_on_failure(self):
+        """ui_audit.py --json --check must fail with exit code 1 when score < threshold."""
+        import json as _json
+        tmp_dir = tempfile.mkdtemp(prefix="ui_audit_json_")
+        try:
+            bad_ui = Path(tmp_dir) / "SlopCard.tsx"
+            bad_ui.write_text(
+                '<div className="grid-cols-1 md:grid-cols-3 bg-gradient-to-r from-purple-500 to-blue-500 text-gray-400">'
+                '<button>Unlock the power of next-generation platform</button>'
+                '</div>\n',
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "ui_audit.py"), str(bad_ui), "--json", "--check", "--threshold", "80"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            parsed = _json.loads(proc.stdout)
+            self.assertEqual(len(parsed), 1)
+            self.assertLess(parsed[0]["score"], 80)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
     def test_lsa_ward_clustering_and_three_segment_recall(self):
         """LSA 3-Segment Recall must enforce max_bucket_size and retrieve Sink + Long-Range Needle + SWA Window."""
         entries = [
