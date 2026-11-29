@@ -74,7 +74,7 @@ Last run: {now_iso}
     def test_secret_detection(self):
         secret_file = self.test_dir / "config.py"
         # Split string literal so scanner doesn't flag this test file itself
-        secret_file.write_text('API_KEY = "' + 'sk-live-1234567890abcdef1234567890' + '"', encoding="utf-8")
+        secret_file.write_text('API_KEY = "' + 'sk-live-' + '1234567890abcdef' + '1234567890' + '"', encoding="utf-8")
 
         inspector = DriftInspector(root_dir=self.test_dir)
         res = inspector.audit(target_files=["config.py"])
@@ -149,6 +149,15 @@ Last run: {now_iso}
         res2 = inspector.audit(target_files=["real_with_comment.py"])
         rules2 = [f["rule_id"] for f in res2["findings"]]
         self.assertIn("INV_SAFE_01", rules2)
+
+    def test_governance_policy_self_modification_blocked(self):
+        """驗證 DriftInspector 阻斷同 Diff 自改 gate.yaml 與 invariants.yaml"""
+        inspector = DriftInspector(root_dir=self.test_dir)
+        for policy_file in ("gate.yaml", "invariants.yaml"):
+            res = inspector.audit(target_files=[policy_file])
+            self.assertEqual(res["status"], "CRITICAL")
+            rules = [f["rule_id"] for f in res["findings"]]
+            self.assertIn("INV_SAFE_03", rules)
 
 
 if __name__ == "__main__":

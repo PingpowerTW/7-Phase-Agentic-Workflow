@@ -43,3 +43,12 @@ This file documents the autonomous and assisted loop operations for the AI optim
 - **Budget policy**: `loop-budget.md`
 - **Run history log**: `loop-run-log.md`
 - **Kill switch**: `loop-pause-all` flag in `loop-budget.md`
+
+## Procedural Caching (三次重複即編譯 / CPU-ARC Protocol)
+- **觸發門檻 (Rule of Three)**：僅限同構推理任務（equirational）重複執行 `≥ 3` 次且具明確可參數化輸入／輸出；一次性功能開發、開放式架構設計、探索性除錯**禁止套用**（避免 13x–84x 建構成本倒虧）。
+- **四步靜態編譯流水線（零向量庫終態）**：
+  1. **Compile（強模型）**：抽離可變參數定義 Schema，將推理邏輯編譯為純 Python 標準庫腳本（直接落地 CPU-ARC §2.2.3 靜態編譯終態，禁架設常駐 Embedding / Vector DB）。
+  2. **Perturb（擾動驗證，借鏡 §3.2）**：對已通過範例執行至少 2 組語句改寫 + 邊界參數替換測試，防止規則過擬合單一範例。
+  3. **Gate & Approve（安全門禁與分層存放）**：執行 `python scripts/local_guard.py --git` 通過 `gate.yaml` 檢查，並經人類確認後始可納入工具庫（業務編譯產物依歸屬放於對應 L3 專案目錄，嚴禁混入 L1 根目錄 `scripts/`）；嚴禁無人審核自動執行生成程式碼。
+  4. **Invoke（低成本調用與入口驗證）**：後續由小模型（Flash Lite / 本機 Laya）負責參數抽取，CPU 決定性執行腳本；腳本入口端須以純程式碼對小模型抽出的 JSON 參數做確定性 Schema／型別／範圍與路徑正規化驗證（禁 `shell=True`、禁 `..`），驗證失敗或遇到結構不符／低信心輸入時即拒跑並 Fallback 回強模型。
+- **失效條件 (Invalidation)**：當上游規格／依賴變更或連續 2 次驗證／執行失敗時強制失效，須重新編譯或移除舊腳本。

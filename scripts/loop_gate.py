@@ -20,6 +20,7 @@ import os
 import re
 import fnmatch
 import posixpath
+import subprocess
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
 
@@ -33,6 +34,7 @@ if sys.platform == "win32":
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_GATE_PATH = REPO_ROOT / "gate.yaml" if (REPO_ROOT / "gate.yaml").exists() else (REPO_ROOT / "templates" / "loop-engineering" / "gate.yaml")
+GOVERNANCE_POLICY_FILES = ("gate.yaml", "invariants.yaml")
 
 
 def normalize_path(path_str: str) -> str:
@@ -113,20 +115,11 @@ def find_gate_file(custom_root: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
-def parse_gate_yaml(gate_path: Path) -> Dict[str, Any]:
+def parse_gate_yaml_text(content: str) -> Dict[str, Any]:
     """
-    Lightweight, robust YAML parser for gate.yaml without PyYAML dependency.
+    Lightweight, robust YAML parser for gate.yaml text without PyYAML dependency.
     Safely parses version, maxFiles, denylist, and autoMergeAllowlist (stripping inline comments).
     """
-    if not gate_path.exists():
-        found = find_gate_file(gate_path.parent)
-        if found:
-            gate_path = found
-        else:
-            raise FileNotFoundError(f"gate.yaml not found at {gate_path}")
-
-    content = gate_path.read_text(encoding="utf-8", errors="replace")
-
     config: Dict[str, Any] = {
         "version": 1,
         "maxFiles": 8,
@@ -167,12 +160,92 @@ def parse_gate_yaml(gate_path: Path) -> Dict[str, Any]:
     return config
 
 
+def parse_gate_yaml(gate_path: Path) -> Dict[str, Any]:
+    """Parse gate.yaml from disk (with fallback resolution)."""
+    if not gate_path.exists():
+        found = find_gate_file(gate_path.parent)
+        if found:
+            gate_path = found
+        else:
+            raise FileNotFoundError(f"gate.yaml not found at {gate_path}")
+
+    return parse_gate_yaml_text(gate_path.read_text(encoding="utf-8", errors="replace"))
+
+
+def load_anchored_gate_yaml(gate_path: Path, repo_root: Optional[Path] = None) -> Dict[str, Any]:
+    """
+    Load gate.yaml anchored to Git HEAD to prevent same-diff policy self-tampering or deletion
+    (absorbed from Claude Approvals default-branch policy anchoring).
+    Checks Git HEAD across all resolution candidates before falling back to disk.
+    """
+    base = (repo_root or gate_path.parent).resolve()
+    raw_candidates = [
+        gate_path,
+        base / "gate.yaml",
+        base / "templates" / "loop-engineering" / "gate.yaml",
+    ]
+    found_disk = find_gate_file(base)
+    if found_disk is not None:
+        raw_candidates.append(found_disk)
+    candidates: List[Path] = []
+    seen = set()
+    for c in raw_candidates:
+        resolved = c.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=base,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if top.returncode == 0 and top.stdout.strip():
+            top_path = Path(top.stdout.strip()).resolve()
+            for cand in candidates:
+                try:
+                    rel = cand.relative_to(top_path).as_posix()
+                except ValueError:
+                    continue
+                res = subprocess.run(
+                    ["git", "show", f"HEAD:{rel}"],
+                    cwd=top_path,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=5,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    return parse_gate_yaml_text(res.stdout)
+    except Exception:
+        pass
+    return parse_gate_yaml(gate_path)
+
+
+def evaluate_path_policy(norm_path: str, denylist: List[str]) -> Optional[Tuple[str, str]]:
+    """Evaluate a normalized path against traversal, governance policy tamper, and denylist rules."""
+    if norm_path == ".." or norm_path.startswith("../") or norm_path.startswith("/") or re.match(r"^[A-Za-z]:", norm_path):
+        return ("traversal", norm_path)
+    if norm_path.rsplit("/", 1)[-1].lower() in GOVERNANCE_POLICY_FILES:
+        return ("policy", norm_path)
+    for pat in denylist:
+        if match_glob(pat, norm_path):
+            return ("denylist", pat)
+    return None
+
+
 class LoopGateEnforcer:
     """Mechanical gatekeeper enforcing physical boundaries before file I/O."""
 
     def __init__(self, gate_config_path: Optional[Path] = None):
         self.config_path = gate_config_path or DEFAULT_GATE_PATH
-        self.config = parse_gate_yaml(self.config_path)
+        self.config = load_anchored_gate_yaml(self.config_path)
         self.max_files = self.config.get("maxFiles", 8)
         self.denylist = self.config.get("denylist", [])
         self.allowlist = self.config.get("autoMergeAllowlist", [])
@@ -184,16 +257,18 @@ class LoopGateEnforcer:
         """
         violations = []
 
-        # Check 1: Path escape & Denylist matching with cross-platform normalization (applies to ALL files)
+        # Check 1: Path escape, policy self-tamper & Denylist matching (applies to ALL files)
         for path in changed_paths:
-            norm_p = normalize_path(path)
-            if norm_p == ".." or norm_p.startswith("../") or norm_p.startswith("/") or re.match(r"^[A-Za-z]:", norm_p):
-                violations.append(f"Blocked path traversal outside repo: {path}")
+            hit = evaluate_path_policy(normalize_path(path), self.denylist)
+            if not hit:
                 continue
-            for pat in self.denylist:
-                if match_glob(pat, norm_p):
-                    violations.append(f"Blocked by '{pat}': {path}")
-                    break
+            kind, detail = hit
+            if kind == "traversal":
+                violations.append(f"Blocked path traversal outside repo: {path}")
+            elif kind == "policy":
+                violations.append(f"Blocked governance policy modification: {path}")
+            elif kind == "denylist":
+                violations.append(f"Blocked by '{detail}': {path}")
 
         if violations:
             return False, violations, f"Path Denylist triggered: {len(violations)} restricted file(s) detected."

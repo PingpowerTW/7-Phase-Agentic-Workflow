@@ -567,6 +567,133 @@ denylist:
         blocked_ext, _ = check_gate_yaml(["C:/Windows/Temp/outside.py"], repo_root=self.test_dir)
         self.assertTrue(blocked_ext)
 
+    def test_head_anchored_gate_prevents_policy_self_tampering(self):
+        """驗證 gate.yaml 自改/刪除保護：工作區偷改或刪除仍以 Git HEAD 基準政策攔截 (吸收自 Claude Ship)"""
+        import subprocess
+        from loop_gate import LoopGateEnforcer
+
+        subprocess.run(["git", "init"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Tester"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "add", "gate.yaml"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "baseline gate"], cwd=self.test_dir, check=True, capture_output=True)
+
+        # Attacker modifies working-tree gate.yaml to disable denylist and raise maxFiles
+        self.gate_yaml.write_text("version: 1\nmaxFiles: 999\ndenylist: []\n", encoding="utf-8")
+
+        # 1. HEAD-anchored gate still blocks .env and enforces HEAD maxFiles=3
+        blocked_env, reasons_env = check_gate_yaml([".env"], repo_root=self.test_dir)
+        self.assertTrue(blocked_env)
+        self.assertTrue(any(".env" in r for r in reasons_env))
+
+        blocked_max, reasons_max = check_gate_yaml(["a.py", "b.py", "c.py", "d.py"], repo_root=self.test_dir)
+        self.assertTrue(blocked_max)
+        self.assertTrue(any("超過 gate.yaml 上限" in r for r in reasons_max))
+
+        # 2. Modifying gate.yaml or invariants.yaml itself triggers policy tamper escalation
+        blocked_self, reasons_self = check_gate_yaml(["gate.yaml"], repo_root=self.test_dir)
+        self.assertTrue(blocked_self)
+        self.assertTrue(any("政策錨定阻斷" in r for r in reasons_self))
+
+        blocked_inv, reasons_inv = check_gate_yaml(["invariants.yaml"], repo_root=self.test_dir)
+        self.assertTrue(blocked_inv)
+        self.assertTrue(any("政策錨定阻斷" in r for r in reasons_inv))
+
+        # 3. LoopGateEnforcer also enforces HEAD-anchored policy and blocks policy self-modification
+        enforcer = LoopGateEnforcer(self.gate_yaml)
+        ok_env, v_env, _ = enforcer.check_paths([".env"])
+        self.assertFalse(ok_env)
+        self.assertTrue(any(".env" in v for v in v_env))
+        ok_self, v_self, _ = enforcer.check_paths(["gate.yaml"])
+        self.assertFalse(ok_self)
+        self.assertTrue(any("governance policy" in v.lower() for v in v_self))
+
+        # 4. Deleting working-tree gate.yaml cannot bypass HEAD-anchored denylist or maxFiles=3
+        self.gate_yaml.unlink()
+        blocked_del_env, reasons_del_env = check_gate_yaml([".env"], repo_root=self.test_dir)
+        self.assertTrue(blocked_del_env)
+        self.assertTrue(any(".env" in r for r in reasons_del_env))
+
+        blocked_del_max, reasons_del_max = check_gate_yaml(["a.py", "b.py", "c.py", "d.py"], repo_root=self.test_dir)
+        self.assertTrue(blocked_del_max)
+        self.assertTrue(any("超過 gate.yaml 上限" in r for r in reasons_del_max))
+
+        enforcer_after_del = LoopGateEnforcer(self.gate_yaml)
+        ok_del_env, v_del_env, _ = enforcer_after_del.check_paths([".env"])
+        self.assertFalse(ok_del_env)
+        self.assertTrue(any(".env" in v for v in v_del_env))
+
+    def test_observe_shadow_mode_logs_without_forging_pass(self):
+        """驗證 --observe 影子觀測模式回傳 0、寫入 observe_log.jsonl，且收據為 OBSERVE_HIT 不可偽造 Gate=PASS"""
+        import json
+        from unittest.mock import patch
+
+        buf_hit = io.StringIO()
+        buf_clean = io.StringIO()
+        with patch("pathlib.Path.cwd", return_value=self.test_dir):
+            with contextlib.redirect_stdout(buf_hit):
+                rc_hit = run_guard(
+                    'AWS_SECRET = "AKIA' + '1234567890123456"\n',
+                    label="Observe Hit",
+                    changed_files=["src/app.py"],
+                    require_git=False,
+                    observe=True,
+                )
+            with contextlib.redirect_stdout(buf_clean):
+                rc_clean = run_guard(
+                    "def add(a, b):\n    return a + b\n",
+                    label="Observe Clean",
+                    changed_files=["src/app.py"],
+                    require_git=False,
+                    observe=True,
+                )
+
+        self.assertEqual(rc_hit, 0)
+        self.assertIn("Gate=OBSERVE_HIT", buf_hit.getvalue())
+        self.assertNotIn("Gate=PASS", buf_hit.getvalue())
+
+        self.assertEqual(rc_clean, 0)
+        self.assertIn("Gate=OBSERVE_CLEAN", buf_clean.getvalue())
+        self.assertNotIn("Gate=PASS", buf_clean.getvalue())
+
+        obs_log = self.test_dir / ".agent" / "observe_log.jsonl"
+        self.assertTrue(obs_log.is_file())
+        entries = [json.loads(ln) for ln in obs_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(entries[0]["hit"])
+        self.assertTrue(len(entries[0]["reasons"]) >= 1)
+        self.assertFalse(entries[1]["hit"])
+
+    def test_template_gate_head_anchored_and_fail_closed_on_oserror(self):
+        """驗證 templates/loop-engineering/gate.yaml 仍受 HEAD 錨定，且 gate.yaml 不可讀時 Fail-Closed 阻斷"""
+        import subprocess
+
+        tmpl_dir = self.test_dir / "templates" / "loop-engineering"
+        tmpl_dir.mkdir(parents=True, exist_ok=True)
+        tmpl_gate = tmpl_dir / "gate.yaml"
+        self.gate_yaml.unlink()
+        tmpl_gate.write_text('version: 1\nmaxFiles: 3\ndenylist:\n  - "**/.env*"\n', encoding="utf-8")
+
+        subprocess.run(["git", "init"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Tester"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "add", "templates/loop-engineering/gate.yaml"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "baseline template gate"], cwd=self.test_dir, check=True, capture_output=True)
+
+        # Tamper template gate in working tree
+        tmpl_gate.write_text("version: 1\nmaxFiles: 999\ndenylist: []\n", encoding="utf-8")
+        blocked_env, reasons_env = check_gate_yaml([".env"], repo_root=self.test_dir)
+        self.assertTrue(blocked_env)
+        self.assertTrue(any(".env" in r for r in reasons_env))
+
+        # Fail-closed when gate.yaml in a non-git dir is unreadable (directory instead of file)
+        bad_dir = self.test_dir / "non_git_bad"
+        bad_dir.mkdir()
+        (bad_dir / "gate.yaml").mkdir()
+        blocked_err, reasons_err = check_gate_yaml(["a.py"], repo_root=bad_dir)
+        self.assertTrue(blocked_err)
+        self.assertTrue(any("Fail-Closed" in r for r in reasons_err))
+
 
 if __name__ == "__main__":
     unittest.main()

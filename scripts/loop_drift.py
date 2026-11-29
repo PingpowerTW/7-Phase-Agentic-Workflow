@@ -41,7 +41,7 @@ REPO_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from loop_gate import normalize_path, match_glob, parse_gate_yaml  # noqa: E402
+from loop_gate import normalize_path, match_glob, parse_gate_yaml, load_anchored_gate_yaml, evaluate_path_policy  # noqa: E402
 from local_guard import check_regex_secrets  # noqa: E402
 
 
@@ -79,11 +79,14 @@ class DriftInspector:
 
     def __init__(self, root_dir: Optional[Path] = None):
         self.root = root_dir or REPO_ROOT
-        gate_path = self.resolve_config_path("gate.yaml")
+        self.gate_load_error: Optional[str] = None
         try:
-            self.gate_config = parse_gate_yaml(gate_path) if gate_path.is_file() else {}
-        except Exception:
+            self.gate_config = load_anchored_gate_yaml(self.root / "gate.yaml", self.root)
+        except FileNotFoundError:
             self.gate_config = {}
+        except OSError as e:
+            self.gate_config = {}
+            self.gate_load_error = str(e)
         self.findings: List[Dict[str, Any]] = []
 
     def resolve_config_path(self, filename: str) -> Path:
@@ -108,30 +111,34 @@ class DriftInspector:
         })
 
     def check_gate_and_scope(self, changed_files: List[str]):
-        """Verify gate.yaml denylist and maxFiles limit."""
+        """Verify gate.yaml denylist, governance policy protection, and maxFiles limit."""
+        if self.gate_load_error:
+            self.log_finding(
+                rule_id="INV_SAFE_03",
+                severity="CRITICAL",
+                message=f"Failed to load gate.yaml (fail-closed): {self.gate_load_error}",
+                file_path="gate.yaml",
+            )
+            return
+
         denylist = self.gate_config.get("denylist", [])
         max_files = int(self.gate_config.get("maxFiles", 8))
         allowlist = self.gate_config.get("autoMergeAllowlist", [])
         norm_files = [normalize_path(f) for f in changed_files]
 
-        # 1. Path escape & Denylist check
+        # 1. Path escape, governance policy self-tamper & Denylist check
         for f in norm_files:
-            if f == ".." or f.startswith("../") or f.startswith("/") or re.match(r"^[A-Za-z]:", f):
-                self.log_finding(
-                    rule_id="INV_SAFE_03",
-                    severity="CRITICAL",
-                    message=f"Path traversal outside repo blocked: '{f}'",
-                    file_path=f
-                )
+            hit = evaluate_path_policy(f, denylist)
+            if not hit:
                 continue
-            for pattern in denylist:
-                if match_glob(pattern, f):
-                    self.log_finding(
-                        rule_id="INV_SAFE_03",
-                        severity="CRITICAL",
-                        message=f"File violates gate.yaml denylist pattern '{pattern}'",
-                        file_path=f
-                    )
+            kind, detail = hit
+            if kind == "traversal":
+                msg = f"Path traversal outside repo blocked: '{f}'"
+            elif kind == "policy":
+                msg = f"Governance policy self-modification blocked: '{f}'"
+            else:
+                msg = f"File violates gate.yaml denylist pattern '{detail}'"
+            self.log_finding(rule_id="INV_SAFE_03", severity="CRITICAL", message=msg, file_path=f)
 
         # 2. Max files check (excluding allowlist docs and tests)
         significant_files = [
@@ -342,6 +349,7 @@ def sync_ssot_to_submodule(root_dir: Path) -> int:
         "scripts/reflexion.py",
         "invariants.yaml",
         "AGENTS.md",
+        "LOOP.md",
         "tests/test_local_guard.py",
         "tests/test_loop_drift.py",
         "tests/test_loop_graph.py",

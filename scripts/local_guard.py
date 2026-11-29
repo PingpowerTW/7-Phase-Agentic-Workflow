@@ -30,7 +30,14 @@ REPO_ROOT = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from loop_gate import normalize_path, match_glob, find_gate_file, parse_gate_yaml  # noqa: E402
+from loop_gate import (  # noqa: E402
+    normalize_path,
+    match_glob,
+    find_gate_file,
+    parse_gate_yaml,
+    load_anchored_gate_yaml,
+    evaluate_path_policy,
+)
 
 # 插拔式設定：可隨時透過環境變數無痛替換模型與服務端點
 DECISION_API_URL = os.environ.get(
@@ -260,20 +267,19 @@ def check_laravel_php_guard(code_content: str, changed_files: Optional[List[str]
 
 
 def check_gate_yaml(changed_files: List[str], repo_root: Optional[Path] = None) -> Tuple[bool, List[str]]:
-    """依據 gate.yaml 審查變更檔案是否觸犯 denylist 或超過 maxFiles (autoMergeAllowlist 不佔代碼上限)"""
-    gate_file = find_gate_file(repo_root)
-    if not gate_file:
-        return False, []
-
+    """依據 gate.yaml 審查變更檔案是否觸犯 denylist、超過 maxFiles 或偷改治理政策檔 (HEAD 錨定防自改/防刪)"""
+    candidate = (repo_root / "gate.yaml") if repo_root else (find_gate_file(None) or (Path.cwd() / "gate.yaml"))
     try:
-        cfg = parse_gate_yaml(gate_file)
-    except Exception:
-        cfg = {}
+        cfg = load_anchored_gate_yaml(candidate, repo_root)
+    except FileNotFoundError:
+        return False, []
+    except OSError as e:
+        return True, [f"[INV_SAFE_03] 無法讀取 gate.yaml（Fail-Closed 阻斷）: {e}"]
     denylist = cfg.get("denylist", [])
     max_files = int(cfg.get("maxFiles", 8))
     allowlist = cfg.get("autoMergeAllowlist", [])
 
-    base_root = (repo_root or gate_file.parent).resolve()
+    base_root = (repo_root or candidate.parent).resolve()
     violations = []
     norm_paths: List[str] = []
 
@@ -303,12 +309,16 @@ def check_gate_yaml(changed_files: List[str], repo_root: Optional[Path] = None) 
     if len(code_files) > max_files:
         violations.append(f"變更代碼檔案數 ({len(code_files)}) 超過 gate.yaml 上限 ({max_files} 檔案)")
 
-    # 2. 檢查 denylist 敏感路徑 (Globstar 遞迴比對，所有檔案一律嚴禁觸犯)
+    # 2. 檢查 denylist 敏感路徑與治理政策檔自改保護 (Globstar 遞迴比對，所有檔案一律嚴禁觸犯)
     for norm_f in norm_paths:
-        for pattern in denylist:
-            if match_glob(pattern, norm_f):
-                violations.append(f"禁止自動修改敏感路徑: {norm_f} (符合規則: {pattern})")
-                break
+        hit = evaluate_path_policy(norm_f, denylist)
+        if not hit:
+            continue
+        kind, detail = hit
+        if kind == "policy":
+            violations.append(f"[INV_SAFE_03] 政策錨定阻斷：禁止自動修改治理規則檔 `{norm_f}`（須人類覆核；已從 HEAD 載入基準政策）")
+        elif kind == "denylist":
+            violations.append(f"禁止自動修改敏感路徑: {norm_f} (符合規則: {detail})")
 
     return (len(violations) > 0), violations
 
@@ -848,11 +858,13 @@ def run_guard(
     label: str = "Diff/Snippet",
     changed_files: Optional[List[str]] = None,
     require_git: Optional[bool] = None,
+    observe: bool = False,
 ) -> int:
-    """執行完整審查並以簡潔表格輸出結果，回傳退出碼 (0: 通過, 1: 攔截)"""
+    """執行完整審查並以簡潔表格輸出結果，回傳退出碼 (0: 通過或觀測模式, 1: 攔截)"""
     if not code_content.strip() and not changed_files:
+        gate_tag = "OBSERVE_CLEAN" if observe else "PASS"
         print(f"{CYAN}ℹ️  [System 1 Guard] 內容為空，無變更需審查。{RESET}")
-        print(f"🧾 [GUARD-RECEIPT] HEAD={get_git_head_short()} | Dirty=0 | Gate=PASS | Latency=0.0ms")
+        print(f"🧾 [GUARD-RECEIPT] HEAD={get_git_head_short()} | Dirty=0 | Gate={gate_tag} | Latency=0.0ms")
         return 0
 
     print(f"\n{BOLD}🛡️  [System 1 Guard] 啟動高速決策門禁審查 ({label})...{RESET}")
@@ -945,7 +957,12 @@ def run_guard(
     else:
         ladder_choice = "Static-Rules"
 
-    status_header = f"{RED}🛑 BLOCK - 變更遭駁回{RESET}" if is_blocked else f"{GREEN}✅ PASS - 審查通過{RESET}"
+    if is_blocked and observe:
+        status_header = f"{YELLOW}👁️ OBSERVE - 命中 {len(block_reasons)} 項 (不阻斷){RESET}"
+    elif is_blocked:
+        status_header = f"{RED}🛑 BLOCK - 變更遭駁回{RESET}"
+    else:
+        status_header = f"{GREEN}✅ PASS - 審查通過{RESET}"
     
     git_status_str = format_gate_status(is_git_repo()) if enforce_git else f"{CYAN}⚪ 略過 (非 Git 模式){RESET}"
     print("┌─────────────────────────────────────────────────────────────┐")
@@ -962,6 +979,40 @@ def run_guard(
     print(f"│  • 過度工程評分 (1~5)          : {format_score(bloat_score) if answers else 'N/A         '}                       │")
     print(f"│  • gate.yaml 門禁規範          : {format_gate_status(not gate_blocked)}                       │")
     print("└─────────────────────────────────────────────────────────────┘")
+
+    if observe:
+        gate_tag = "OBSERVE_HIT" if is_blocked else "OBSERVE_CLEAN"
+        obs_base = Path.cwd()
+        if enforce_git:
+            try:
+                top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
+                if top.returncode == 0 and top.stdout.strip():
+                    obs_base = Path(top.stdout.strip())
+            except Exception:
+                pass
+        obs_dir = obs_base / ".agent"
+        try:
+            obs_dir.mkdir(parents=True, exist_ok=True)
+            obs_rec = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "label": label,
+                "head": get_git_head_short(),
+                "dirty": len(changed_files or []),
+                "hit": is_blocked,
+                "reasons": block_reasons,
+            }
+            with (obs_dir / "observe_log.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(obs_rec, ensure_ascii=False) + "\n")
+        except OSError as e:
+            print(f"⚠️  [Observe] 無法寫入 {obs_dir / 'observe_log.jsonl'}: {e}", file=sys.stderr)
+        print(f"🧾 [GUARD-RECEIPT] HEAD={get_git_head_short()} | Dirty={len(changed_files or [])} | Gate={gate_tag} | Latency={elapsed_ms:.1f}ms")
+        if is_blocked:
+            print(f"\n{YELLOW}{BOLD}👁️  觀測模式命中（未阻斷；禁充當結案 PASS 收據）：{RESET}")
+            for r in block_reasons:
+                print(f"  {YELLOW}• {r}{RESET}")
+        else:
+            print(f"{GREEN}👁️  觀測模式無命中。{RESET}")
+        return 0
 
     if is_blocked:
         print(f"🧾 [GUARD-RECEIPT] HEAD={get_git_head_short()} | Dirty={len(changed_files or [])} | Gate=BLOCK | Latency={elapsed_ms:.1f}ms")
@@ -1203,6 +1254,7 @@ if __name__ == "__main__":
     parser.add_argument("--file", type=str, help="指定要審查的檔案路徑")
     parser.add_argument("--stdin", action="store_true", help="從標準輸入 (stdin) 讀取內容")
     parser.add_argument("--tune", type=str, help="解凍微調 Handwired ReLU 權重 (格式: target_seam,target_bloat 如 0.0,2.0)")
+    parser.add_argument("--observe", action="store_true", help="影子觀測模式：完整執行審查並記錄命中至 .agent/observe_log.jsonl，但不阻斷 (exit 0)")
 
     args = parser.parse_args()
 
@@ -1247,5 +1299,5 @@ if __name__ == "__main__":
         print(f"{GREEN}✅ [Handwired ReLU] 已解凍並更新權重: {json.dumps(updated)}{RESET}")
         sys.exit(0)
 
-    sys.exit(run_guard(content, label, changed_files, require_git=require_git))
+    sys.exit(run_guard(content, label, changed_files, require_git=require_git, observe=args.observe))
 
