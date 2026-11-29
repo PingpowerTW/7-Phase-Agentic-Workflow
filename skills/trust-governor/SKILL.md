@@ -60,7 +60,16 @@ REJECTED / CONFLICTING CLAIMS (Must Omit or Arbitrate):
 Task: Rewrite the segment incorporating ONLY verified truths.
 ```
 
-> **物理仲裁鐵律 (Ground-Truth Arbitration)**：當 `[Internal]` 與 `[External]` 發生衝突（約佔 19.2% 案例）時，嚴禁主觀盲信任一方；必須以 **AST 呼叫圖 (`loop_graph.py`)、型別檢查或單變數探針測試 (`diagnosing-bugs` Phase 4)** 作為唯一物理裁判。若外部檢索全數無關，立即觸發空包彈熔斷，100% 回歸內建先驗與標準庫。
+> **物理仲裁鐵律 (Ground-Truth Arbitration)**：當 `[Internal]` 與 `[External]` 發生衝突（約佔 19.2% 案例）時，嚴禁主觀盲信任一方；必須以 **AST 呼叫圖 (`loop_graph.py`)、型別檢查或單變數探針測試 (`diagnosing-bugs` Phase 4)** 作為唯一物理裁判。若外部檢索屬語意無關雜訊，觸發空包彈熔斷回歸內建先驗與標準庫，但仍須遵守下方 Honest Disclosure 原則，不得將先驗記憶包裝為外部檢索結果。
+
+---
+
+## 🔍 外部檢索失敗驗證與降級協議 (Silent-Failure Guard)
+
+1. **Exit 0 ≠ Success**：HTTP 401/403/404、空陣列、HTML 錯誤頁或無效 JSON，即使工具本身未拋出例外，一律判定為 `FAILED` 檢索。
+2. **TLS Hard Stop**：憑證或 TLS 驗證失敗屬於終止錯誤，嚴禁使用 `-k`、`--insecure`、`-SkipCertificateCheck` 或關閉憑證回呼重試。
+3. **Single-Hop Fallback Chain**：遇 HTTP 429 / 配額耗盡時，僅可切換至精準關鍵字檢索（2–5 個聚焦詞彙）重試 1 次；若 MCP 斷線或未暴露工具，僅可降級至 CLI/REST 1 次；降級仍失敗即停止。
+4. **Honest Disclosure**：嚴禁將憑記憶回想的檔名、URL、Skill 名稱或文件內容偽裝為檢索結果；失敗時必須在回覆中向使用者明確告知檢索失敗。
 
 ---
 

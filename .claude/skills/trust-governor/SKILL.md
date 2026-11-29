@@ -1,10 +1,6 @@
 ---
 name: trust-governor
-description: >
-  基於 BTC 熱力學信度校準與 SHARS (ICML 2026) 逐段拒絕採樣的雙軌防幻覺治理技能。
-  宏觀透過閉式熱力學公式 T = PPV * exp(-σ_calib * T_comp) 評估候選解並在 T < 0.65 時主動棄權；
-  微觀透過原子事實拆解 (Atomic Claims) 與動態重寫 (Dynamic Rewriting)，在步驟級即時阻斷幻覺滾雪球 (Hallucination Snowballing)。
-  觸發詞：/trust, trust-governor, 防幻覺, 信度校準, btc, shars, rejection-sampling, 困惑即停.
+description: "BTC 熱力學信度校準 (T<0.65 棄權) 與 SHARS 逐段防幻覺治理。觸發：/trust, trust-governor, 防幻覺, 信度校準, btc, shars, rejection-sampling, 困惑即停."
 ---
 
 # 🧠 Trust Governor — 熱力學行為信任與 SHARS 逐段防雪崩治理層
@@ -64,7 +60,16 @@ REJECTED / CONFLICTING CLAIMS (Must Omit or Arbitrate):
 Task: Rewrite the segment incorporating ONLY verified truths.
 ```
 
-> **物理仲裁鐵律 (Ground-Truth Arbitration)**：當 `[Internal]` 與 `[External]` 發生衝突（約佔 19.2% 案例）時，嚴禁主觀盲信任一方；必須以 **AST 呼叫圖 (`loop_graph.py`)、型別檢查或單變數探針測試 (`diagnosing-bugs` Phase 4)** 作為唯一物理裁判。若外部檢索全數無關，立即觸發空包彈熔斷，100% 回歸內建先驗與標準庫。
+> **物理仲裁鐵律 (Ground-Truth Arbitration)**：當 `[Internal]` 與 `[External]` 發生衝突（約佔 19.2% 案例）時，嚴禁主觀盲信任一方；必須以 **AST 呼叫圖 (`loop_graph.py`)、型別檢查或單變數探針測試 (`diagnosing-bugs` Phase 4)** 作為唯一物理裁判。若外部檢索屬語意無關雜訊，觸發空包彈熔斷回歸內建先驗與標準庫，但仍須遵守下方 Honest Disclosure 原則，不得將先驗記憶包裝為外部檢索結果。
+
+---
+
+## 🔍 外部檢索失敗驗證與降級協議 (Silent-Failure Guard)
+
+1. **Exit 0 ≠ Success**：HTTP 401/403/404、空陣列、HTML 錯誤頁或無效 JSON，即使工具本身未拋出例外，一律判定為 `FAILED` 檢索。
+2. **TLS Hard Stop**：憑證或 TLS 驗證失敗屬於終止錯誤，嚴禁使用 `-k`、`--insecure`、`-SkipCertificateCheck` 或關閉憑證回呼重試。
+3. **Single-Hop Fallback Chain**：遇 HTTP 429 / 配額耗盡時，僅可切換至精準關鍵字檢索（2–5 個聚焦詞彙）重試 1 次；若 MCP 斷線或未暴露工具，僅可降級至 CLI/REST 1 次；降級仍失敗即停止。
+4. **Honest Disclosure**：嚴禁將憑記憶回想的檔名、URL、Skill 名稱或文件內容偽裝為檢索結果；失敗時必須在回覆中向使用者明確告知檢索失敗。
 
 ---
 
@@ -100,4 +105,14 @@ def verifier(claim):
 res = evaluate_segment(segment, claims, verifier, uncertainty_threshold=0.35)
 if res.action == SegmentAction.REWRITE:
     print("✍️ 觸發動態重寫！提示詞：\n", res.rewrite_prompt)
+```
+
+### 3. DSpark 累積信心排程與動態變長驗證 (`schedule_dspark_verification`)
+汲取自 DeepInfer `mtp_varlen.hpp`，針對多步規劃或連續草稿步驟 $k \in \{1..K\}$，計算路徑累積信度 $C_k = \prod_{j=1}^k p_j$ 並以邊際吞吐效率 $\frac{1 + \sum_{j=1}^k C_j}{\text{baseline\_cost} + \text{slope} \cdot k}$ 動態決定最佳驗證深度 $k^*$（砍掉 ~30% 低信心尾部算力）：
+```python
+from governor import schedule_dspark_verification
+
+# 當第 3 步信心驟降時，自動截斷於 best_k=2，不浪費後續 3 步的驗證與生成 Token
+sched = schedule_dspark_verification([0.92, 0.88, 0.35, 0.20, 0.10])
+print(f"⚡ DSpark 最佳驗證深度: {sched.selected_depth}/5 (Truncated={sched.truncated})")
 ```
