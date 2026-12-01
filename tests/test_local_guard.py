@@ -694,6 +694,27 @@ denylist:
         self.assertTrue(blocked_err)
         self.assertTrue(any("Fail-Closed" in r for r in reasons_err))
 
+    def test_secret_entropy_and_placeholder_filtering(self):
+        """驗證低熵重複字串與常見 placeholder 不會觸發誤報，高熵真實金鑰仍攔截"""
+        # Low-entropy repeated chars should not trigger false positive
+        self.assertEqual(check_regex_secrets('api_key = "aaaaaaaaaaaaaaaaaaaa"'), [])
+        # Explicit placeholders should not trigger false positive
+        self.assertEqual(check_regex_secrets('api_key = "your_api_key_here_placeholder"'), [])
+        self.assertEqual(check_regex_secrets('token = "${AUTH_TOKEN_PLACEHOLDER}"'), [])
+        self.assertEqual(check_regex_secrets('password = "<insert_password_here>"'), [])
+        # Placeholder in prefixed key should not trigger false positive
+        self.assertEqual(check_regex_secrets('const key = "sk-your_example_placeholder_key_12345";'), [])
+
+        # High-entropy real-looking generic secret and prefixed keys must still block
+        self.assertTrue(len(check_regex_secrets('api_key = "x9K#mP2qL8vR4zT7wN5b"'.replace('#', '_'))) > 0)
+        self.assertTrue(len(check_regex_secrets('ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8')) > 0)
+        self.assertTrue(len(check_regex_secrets('AIza' + 'SyD9xK2mP4qL8vR7wN5bT1cZ3yH6uJ0fG8e')) > 0)
+        # High-entropy secrets containing placeholder substrings inside camelCase/alnum must NOT bypass
+        self.assertTrue(len(check_regex_secrets('AIza' + 'SyD9xK2mP4qL8vR7wN5bT1cZ3yFaKe0fG8e')) > 0)
+        self.assertTrue(len(check_regex_secrets('ghp_' + 'A1b2C3d4E5f6G7h8YourK1l2M3n4O5p6Q7r8')) > 0)
+        self.assertTrue(len(check_regex_secrets('sk-' + 'proj-9xK2mP4qL8vR7wN5bT1cReplace8e')) > 0)
+        self.assertTrue(len(check_regex_secrets('api_key = "' + 'a8B9c0D1yOuR2e3F4g5H"')) > 0)
+
 
 if __name__ == "__main__":
     unittest.main()

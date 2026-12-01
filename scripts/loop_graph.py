@@ -20,6 +20,8 @@ import re
 import ast
 import json
 import math
+import hashlib
+import base64
 import posixpath
 import collections
 import subprocess
@@ -52,6 +54,110 @@ try:
 except ImportError:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     from loop_gate import normalize_path
+
+
+def compute_file_fingerprints(
+    root: Path,
+    graph: ArchitectureGraph,
+    tracked_files: List[str],
+) -> Dict[str, Dict[str, str]]:
+    """Compute dual-layer (exact bytes + AST/edge signature) fingerprints per file."""
+    syms_by_file: Dict[str, List[Tuple[str, str, str]]] = collections.defaultdict(list)
+    file_by_nid: Dict[str, str] = {}
+    for nid, ndata in graph.nodes.items():
+        fpath = normalize_path(ndata.get("file", ""))
+        if not fpath:
+            continue
+        file_by_nid[nid] = fpath
+        if ndata.get("type") != "module":
+            syms_by_file[fpath].append((ndata.get("type", ""), ndata.get("label", ""), nid))
+
+    deps_by_file: Dict[str, List[Tuple[str, str, str]]] = collections.defaultdict(list)
+    for edge in graph.edges:
+        rel = edge.get("relation", "")
+        if rel not in ("imports", "calls", "governs", "configures"):
+            continue
+        src = edge.get("source", "")
+        fpath = file_by_nid.get(src)
+        if fpath:
+            deps_by_file[fpath].append((src, edge.get("target", ""), rel))
+
+    fps: Dict[str, Dict[str, str]] = {}
+    for rel_path in sorted(set(normalize_path(f) for f in tracked_files if f)):
+        try:
+            raw_bytes = (root / rel_path).read_bytes()
+        except OSError:
+            continue
+        exact = hashlib.sha256(raw_bytes).hexdigest()[:16]
+        sig_obj = {
+            "symbols": sorted(syms_by_file.get(rel_path, [])),
+            "deps": sorted(deps_by_file.get(rel_path, [])),
+        }
+        sig_json = json.dumps(sig_obj, ensure_ascii=False, separators=(",", ":"))
+        signature = hashlib.sha256(sig_json.encode("utf-8")).hexdigest()[:16]
+        fps[rel_path] = {"exact": exact, "signature": signature}
+    return fps
+
+
+def diff_fingerprints(
+    prev_fps: Dict[str, Dict[str, str]],
+    curr_fps: Dict[str, Dict[str, str]],
+) -> Dict[str, List[str]]:
+    """Classify file changes into added, removed, moved, signature_changed, body_only_changed."""
+    added_raw = sorted(k for k in curr_fps if k not in prev_fps)
+    removed_raw = sorted(k for k in prev_fps if k not in curr_fps)
+
+    removed_by_exact: Dict[str, List[str]] = collections.defaultdict(list)
+    for old_path in removed_raw:
+        ex = (prev_fps.get(old_path) or {}).get("exact", "")
+        if ex:
+            removed_by_exact[ex].append(old_path)
+
+    moved: List[str] = []
+    matched_added: Set[str] = set()
+    matched_removed: Set[str] = set()
+    for new_path in added_raw:
+        ex = (curr_fps.get(new_path) or {}).get("exact", "")
+        candidates = removed_by_exact.get(ex)
+        if ex and candidates:
+            old_path = candidates.pop(0)
+            moved.append(f"{old_path} -> {new_path}")
+            matched_added.add(new_path)
+            matched_removed.add(old_path)
+
+    added = [p for p in added_raw if p not in matched_added]
+    removed = [p for p in removed_raw if p not in matched_removed]
+
+    signature_changed: List[str] = []
+    body_only_changed: List[str] = []
+    for path_key in sorted(k for k in curr_fps if k in prev_fps):
+        p_fp = prev_fps.get(path_key) or {}
+        c_fp = curr_fps.get(path_key) or {}
+        if p_fp.get("exact") != c_fp.get("exact"):
+            if p_fp.get("signature") != c_fp.get("signature"):
+                signature_changed.append(path_key)
+            else:
+                body_only_changed.append(path_key)
+
+    return {
+        "added": added,
+        "removed": removed,
+        "moved": moved,
+        "signature_changed": signature_changed,
+        "body_only_changed": body_only_changed,
+    }
+
+
+def _safe_json_for_script(data: Any) -> str:
+    """Serialize JSON safely for inline <script> embedding."""
+    raw = json.dumps(data, ensure_ascii=False)
+    return (
+        raw.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 class ArchitectureGraph:
@@ -760,6 +866,7 @@ class CodeAstScanner:
     def __init__(self, root_dir: Path, graph: ArchitectureGraph):
         self.root = root_dir
         self.graph = graph
+        self.last_fingerprints: Dict[str, Dict[str, str]] = {}
 
     def _iter_repo_files(self):
         """Yield (full_path, rel_path, fname) across repository excluding IGNORED_DIRS."""
@@ -793,6 +900,7 @@ class CodeAstScanner:
                     isinstance(raw, dict)
                     and raw.get("schema_version") == GRAPH_SCHEMA_VERSION
                     and raw.get("file_mtimes") == current_mtimes
+                    and isinstance(raw.get("file_fingerprints"), dict)
                 ):
                     for n in raw.get("nodes", []):
                         nid = n.get("id")
@@ -800,16 +908,20 @@ class CodeAstScanner:
                             self.graph.nodes[nid] = n
                     for e in raw.get("edges", []):
                         self.graph.add_edge(e["source"], e["target"], e["relation"], e.get("confidence", "EXTRACTED"))
+                    self.last_fingerprints = raw["file_fingerprints"]
                     return True
             except Exception:
                 pass
 
         self.scan_repository()
+        fps = compute_file_fingerprints(self.root, self.graph, list(current_mtimes.keys()))
+        self.last_fingerprints = fps
         try:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "schema_version": GRAPH_SCHEMA_VERSION,
                 "file_mtimes": current_mtimes,
+                "file_fingerprints": fps,
                 "nodes": list(self.graph.nodes.values()),
                 "edges": self.graph.edges,
             }
@@ -1299,10 +1411,325 @@ class GraphVisualizer:
         ]
 
         # Embedded standalone HTML5 Canvas simulation with physics, search, and Macro/Micro mode
+        script_template = """
+    const rawNodes = __RAW_NODES_JSON__;
+    const rawEdges = __RAW_EDGES_JSON__;
+
+    function escapeHtml(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    const canvas = document.getElementById('graphCanvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('canvas-container');
+
+    let width, height;
+    function resize() {
+      width = container.clientWidth;
+      height = container.clientHeight;
+      canvas.width = width * window.devicePixelRatio;
+      canvas.height = height * window.devicePixelRatio;
+      ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Node state with random circle distribution
+    const allNodes = rawNodes.map((n, i) => {
+      const angle = (i / Math.max(1, rawNodes.length)) * 2 * Math.PI;
+      const r = 220 + Math.random() * 200;
+      return {
+        ...n,
+        x: width / 2 + r * Math.cos(angle),
+        y: height / 2 + r * Math.sin(angle),
+        vx: 0,
+        vy: 0
+      };
+    });
+
+    const nodeMap = new Map(allNodes.map(n => [n.id, n]));
+    const allEdges = rawEdges.map(e => ({
+      ...e,
+      sourceNode: nodeMap.get(e.source),
+      targetNode: nodeMap.get(e.target)
+    })).filter(e => e.sourceNode && e.targetNode);
+
+    // View state
+    let viewMode = 'macro'; // 'macro' or 'micro'
+    const typeFilters = {
+      module: true,
+      policy: true,
+      test: true,
+      class: false,
+      function: false
+    };
+
+    function isNodeVisible(n) {
+      if (viewMode === 'macro') {
+        return n.type === 'module' || n.type === 'policy' || n.type === 'test';
+      }
+      return typeFilters[n.type] === true;
+    }
+
+    let scale = 1;
+    let offsetX = 0;
+    let offsetY = 0;
+    let selectedNode = null;
+    let draggedNode = null;
+    let isPanning = false;
+    let startX, startY;
+
+    function switchMode(mode) {
+      viewMode = mode;
+      document.getElementById('btnMacro').classList.toggle('active', mode === 'macro');
+      document.getElementById('btnMicro').classList.toggle('active', mode === 'micro');
+
+      const hint = document.getElementById('modeHint');
+      if (mode === 'macro') {
+        hint.innerText = "當前處於：鳥瞰架構模式 (聚焦核心模組與政策)";
+        ['class', 'function'].forEach(t => {
+          typeFilters[t] = false;
+          const el = document.getElementById('flt-' + t);
+          if (el) el.classList.add('dimmed');
+        });
+      } else {
+        hint.innerText = "當前處於：全息星系模式 (完整節點)";
+        ['module', 'policy', 'test', 'class', 'function'].forEach(t => {
+          typeFilters[t] = true;
+          const el = document.getElementById('flt-' + t);
+          if (el) el.classList.remove('dimmed');
+        });
+      }
+      updateNodeCount();
+    }
+
+    function toggleType(type) {
+      if (viewMode === 'macro') {
+        switchMode('micro');
+      }
+      typeFilters[type] = !typeFilters[type];
+      const el = document.getElementById('flt-' + type);
+      if (el) el.classList.toggle('dimmed', !typeFilters[type]);
+      updateNodeCount();
+    }
+
+    function updateNodeCount() {
+      const count = allNodes.filter(isNodeVisible).length;
+      document.getElementById('visibleCount').innerText = count + " Nodes";
+    }
+
+    function resetView() {
+      scale = 1;
+      offsetX = 0;
+      offsetY = 0;
+      selectedNode = null;
+    }
+
+    function focusNode(node) {
+      selectedNode = node;
+      scale = 1.6;
+      offsetX = (width / 2) - node.x * scale;
+      offsetY = (height / 2) - node.y * scale;
+      updateInspector(node);
+    }
+
+    document.getElementById('btnMacro').addEventListener('click', () => switchMode('macro'));
+    document.getElementById('btnMicro').addEventListener('click', () => switchMode('micro'));
+    ['module', 'policy', 'test', 'class', 'function'].forEach(t => {
+      const el = document.getElementById('flt-' + t);
+      if (el) el.addEventListener('click', () => toggleType(t));
+    });
+    document.getElementById('btnResetView').addEventListener('click', resetView);
+
+    // Search Box
+    const searchInput = document.getElementById('searchInput');
+    searchInput.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
+        const q = searchInput.value.trim().toLowerCase();
+        if (!q) return;
+        const match = allNodes.find(n => n.label.toLowerCase().includes(q) || n.file.toLowerCase().includes(q));
+        if (match) {
+          if (!isNodeVisible(match)) {
+            switchMode('micro');
+          }
+          focusNode(match);
+        } else {
+          alert('查無符合節點: ' + q);
+        }
+      }
+    });
+
+    // Force simulation step
+    function stepSimulation(visNodes, visEdges) {
+      const nLen = visNodes.length;
+      const k = Math.min(nLen, 400); // cap computation for ultra large set
+      for (let i = 0; i < k; i++) {
+        for (let j = i + 1; j < k; j++) {
+          const dx = visNodes[j].x - visNodes[i].x;
+          const dy = visNodes[j].y - visNodes[i].y;
+          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+          if (dist < 260) {
+            const force = 100 / (dist * dist);
+            const fx = (dx / dist) * force;
+            const fy = (dy / dist) * force;
+            visNodes[i].vx -= fx;
+            visNodes[i].vy -= fy;
+            visNodes[j].vx += fx;
+            visNodes[j].vy += fy;
+          }
+        }
+      }
+
+      visEdges.forEach(e => {
+        const dx = e.targetNode.x - e.sourceNode.x;
+        const dy = e.targetNode.y - e.sourceNode.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        const spring = (dist - 90) * 0.005;
+        e.sourceNode.vx += (dx / dist) * spring;
+        e.sourceNode.vy += (dy / dist) * spring;
+        e.targetNode.vx -= (dx / dist) * spring;
+        e.targetNode.vy -= (dy / dist) * spring;
+      });
+
+      visNodes.forEach(n => {
+        if (n === draggedNode) return;
+        n.vx += (width / 2 - n.x) * 0.0008;
+        n.vy += (height / 2 - n.y) * 0.0008;
+        n.vx *= 0.88;
+        n.vy *= 0.88;
+        n.x += n.vx;
+        n.y += n.vy;
+      });
+    }
+
+    function draw() {
+      const visNodes = allNodes.filter(isNodeVisible);
+      const visEdges = allEdges.filter(e => isNodeVisible(e.sourceNode) && isNodeVisible(e.targetNode));
+
+      stepSimulation(visNodes, visEdges);
+      ctx.clearRect(0, 0, width, height);
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(scale, scale);
+
+      // Draw Edges
+      visEdges.forEach(e => {
+        const isHighlight = selectedNode && (e.sourceNode === selectedNode || e.targetNode === selectedNode);
+        ctx.strokeStyle = isHighlight ? '#38bdf8' : '#334155';
+        ctx.lineWidth = isHighlight ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(e.sourceNode.x, e.sourceNode.y);
+        ctx.lineTo(e.targetNode.x, e.targetNode.y);
+        ctx.stroke();
+      });
+
+      // Draw Nodes
+      visNodes.forEach(n => {
+        const isSelected = n === selectedNode;
+        ctx.fillStyle = n.color;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, isSelected ? n.radius + 5 : n.radius, 0, 2 * Math.PI);
+        ctx.fill();
+
+        if (isSelected) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+
+        // Label
+        ctx.fillStyle = '#f1f5f9';
+        ctx.font = isSelected ? 'bold 11px monospace' : '10px monospace';
+        ctx.fillText(n.label, n.x + n.radius + 4, n.y + 3);
+      });
+
+      ctx.restore();
+      requestAnimationFrame(draw);
+    }
+
+    draw();
+    updateNodeCount();
+
+    // Mouse interactions
+    canvas.addEventListener('mousedown', e => {
+      const rect = canvas.getBoundingClientRect();
+      const mx = (e.clientX - rect.left - offsetX) / scale;
+      const my = (e.clientY - rect.top - offsetY) / scale;
+
+      const visNodes = allNodes.filter(isNodeVisible);
+      draggedNode = visNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.radius + 5);
+      if (draggedNode) {
+        selectedNode = draggedNode;
+        updateInspector(draggedNode);
+      } else {
+        isPanning = true;
+        startX = e.clientX - offsetX;
+        startY = e.clientY - offsetY;
+      }
+    });
+
+    window.addEventListener('mousemove', e => {
+      if (draggedNode) {
+        const rect = canvas.getBoundingClientRect();
+        draggedNode.x = (e.clientX - rect.left - offsetX) / scale;
+        draggedNode.y = (e.clientY - rect.top - offsetY) / scale;
+      } else if (isPanning) {
+        offsetX = e.clientX - startX;
+        offsetY = e.clientY - startY;
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      draggedNode = null;
+      isPanning = false;
+    });
+
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const zoom = e.deltaY < 0 ? 1.12 : 0.88;
+      scale = Math.min(Math.max(0.25, scale * zoom), 3.5);
+    });
+
+    function updateInspector(node) {
+      const connectedEdges = allEdges.filter(e => e.sourceNode === node || e.targetNode === node);
+      const info = document.getElementById('node-info');
+      info.innerHTML = `
+        <h3>${escapeHtml(node.label)}</h3>
+        <p><strong>類型</strong>: <span class="tag">${escapeHtml(node.type)}</span></p>
+        <p><strong>檔案</strong>: <code style="font-size:0.75rem; color:#38bdf8;">${escapeHtml(node.file)}</code></p>
+        <p style="margin-top:6px;"><strong>關聯度 (Degree)</strong>: ${connectedEdges.length}</p>
+        <div style="margin-top:8px; max-height:140px; overflow-y:auto;">
+          ${connectedEdges.map(e => `
+            <div style="font-size:0.75rem; color:#94a3b8; border-bottom:1px solid #1e293b; padding:2px 0;">
+              ${escapeHtml(e.sourceNode.label)} ➔ <em>${escapeHtml(e.relation)}</em> ➔ ${escapeHtml(e.targetNode.label)}
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+  """
+        script_body = (
+            script_template
+            .replace("__RAW_NODES_JSON__", _safe_json_for_script(nodes_data))
+            .replace("__RAW_EDGES_JSON__", _safe_json_for_script(edges_data))
+        )
+        script_hash = base64.b64encode(hashlib.sha256(script_body.encode("utf-8")).digest()).decode("ascii")
+        csp_meta = (
+            f"default-src 'none'; script-src 'sha256-{script_hash}'; "
+            "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none';"
+        )
+
         return f"""<!DOCTYPE html>
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="{csp_meta}">
   <title>Loop Graph — Architecture Knowledge Graph</title>
   <style>
     * {{ margin: 0; padding: 0; box-sizing: border-box; }}
@@ -1349,8 +1776,8 @@ class GraphVisualizer:
 
     <!-- Mode Switcher -->
     <div class="mode-switcher">
-      <button class="mode-btn active" id="btnMacro" onclick="switchMode('macro')">🌐 鳥瞰模式 (Macro)</button>
-      <button class="mode-btn" id="btnMicro" onclick="switchMode('micro')">🌌 全息星系 (Micro)</button>
+      <button class="mode-btn active" id="btnMacro">🌐 鳥瞰模式 (Macro)</button>
+      <button class="mode-btn" id="btnMicro">🌌 全息星系 (Micro)</button>
     </div>
 
     <!-- Search Box -->
@@ -1360,11 +1787,11 @@ class GraphVisualizer:
 
     <!-- Legend -->
     <div class="legend">
-      <div class="legend-item" id="flt-module" onclick="toggleType('module')"><span class="dot" style="background:#3b82f6;"></span> Module</div>
-      <div class="legend-item" id="flt-policy" onclick="toggleType('policy')"><span class="dot" style="background:#f59e0b;"></span> Policy/Gate</div>
-      <div class="legend-item" id="flt-test" onclick="toggleType('test')"><span class="dot" style="background:#10b981;"></span> Test</div>
-      <div class="legend-item dimmed" id="flt-class" onclick="toggleType('class')"><span class="dot" style="background:#8b5cf6;"></span> Class</div>
-      <div class="legend-item dimmed" id="flt-function" onclick="toggleType('function')"><span class="dot" style="background:#06b6d4;"></span> Function</div>
+      <div class="legend-item" id="flt-module"><span class="dot" style="background:#3b82f6;"></span> Module</div>
+      <div class="legend-item" id="flt-policy"><span class="dot" style="background:#f59e0b;"></span> Policy/Gate</div>
+      <div class="legend-item" id="flt-test"><span class="dot" style="background:#10b981;"></span> Test</div>
+      <div class="legend-item dimmed" id="flt-class"><span class="dot" style="background:#8b5cf6;"></span> Class</div>
+      <div class="legend-item dimmed" id="flt-function"><span class="dot" style="background:#06b6d4;"></span> Function</div>
     </div>
     
     <div class="info-card" id="node-info">
@@ -1373,7 +1800,7 @@ class GraphVisualizer:
     </div>
 
     <div class="info-card">
-      <h3>圖譜統計 (Stats) <button class="action-btn" onclick="resetView()">重設視角</button></h3>
+      <h3>圖譜統計 (Stats) <button class="action-btn" id="btnResetView">重設視角</button></h3>
       <p style="font-size:0.8rem;">全庫實體總數：<strong>{len(nodes_data)}</strong></p>
       <p style="font-size:0.8rem;">拓撲關聯邊數：<strong>{len(edges_data)}</strong></p>
       <p style="font-size:0.8rem; color:#38bdf8; margin-top:4px;" id="modeHint">當前處於：鳥瞰架構模式 (聚焦核心模組與政策)</p>
@@ -1382,296 +1809,12 @@ class GraphVisualizer:
     <div class="instructions">
       💡 <strong>操作指南</strong>：<br>
       • 鳥瞰模式：自動隱藏細碎函式，清晰閱覽晶片級架構<br>
-      • 全息模式：展開 4,484 節點完整呼叫網絡<br>
+      • 全息模式：展開完整呼叫網絡<br>
       • 滾輪縮放 / 拖曳平移 / 點擊節點高亮鄰接鏈條
     </div>
   </div>
 
-  <script>
-    const rawNodes = {json.dumps(nodes_data, ensure_ascii=False)};
-    const rawEdges = {json.dumps(edges_data, ensure_ascii=False)};
-
-    const canvas = document.getElementById('graphCanvas');
-    const ctx = canvas.getContext('2d');
-    const container = document.getElementById('canvas-container');
-
-    let width, height;
-    function resize() {{
-      width = container.clientWidth;
-      height = container.clientHeight;
-      canvas.width = width * window.devicePixelRatio;
-      canvas.height = height * window.devicePixelRatio;
-      ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-    }}
-    window.addEventListener('resize', resize);
-    resize();
-
-    // Node state with random circle distribution
-    const allNodes = rawNodes.map((n, i) => {{
-      const angle = (i / rawNodes.length) * 2 * Math.PI;
-      const r = 220 + Math.random() * 200;
-      return {{
-        ...n,
-        x: width / 2 + r * Math.cos(angle),
-        y: height / 2 + r * Math.sin(angle),
-        vx: 0,
-        vy: 0
-      }};
-    }});
-
-    const nodeMap = new Map(allNodes.map(n => [n.id, n]));
-    const allEdges = rawEdges.map(e => ({{
-      ...e,
-      sourceNode: nodeMap.get(e.source),
-      targetNode: nodeMap.get(e.target)
-    }})).filter(e => e.sourceNode && e.targetNode);
-
-    // View state
-    let viewMode = 'macro'; // 'macro' or 'micro'
-    const typeFilters = {{
-      module: true,
-      policy: true,
-      test: true,
-      class: false,
-      function: false
-    }};
-
-    function isNodeVisible(n) {{
-      if (viewMode === 'macro') {{
-        return n.type === 'module' || n.type === 'policy' || n.type === 'test';
-      }}
-      return typeFilters[n.type] === true;
-    }}
-
-    let scale = 1;
-    let offsetX = 0;
-    let offsetY = 0;
-    let selectedNode = null;
-    let draggedNode = null;
-    let isPanning = false;
-    let startX, startY;
-
-    function switchMode(mode) {{
-      viewMode = mode;
-      document.getElementById('btnMacro').classList.toggle('active', mode === 'macro');
-      document.getElementById('btnMicro').classList.toggle('active', mode === 'micro');
-      
-      const hint = document.getElementById('modeHint');
-      if (mode === 'macro') {{
-        hint.innerText = "當前處於：鳥瞰架構模式 (聚焦核心模組與政策)";
-        ['class', 'function'].forEach(t => {{
-          typeFilters[t] = false;
-          const el = document.getElementById('flt-' + t);
-          if (el) el.classList.add('dimmed');
-        }});
-      }} else {{
-        hint.innerText = "當前處於：全息星系模式 (4,484 完整節點)";
-        ['module', 'policy', 'test', 'class', 'function'].forEach(t => {{
-          typeFilters[t] = true;
-          const el = document.getElementById('flt-' + t);
-          if (el) el.classList.remove('dimmed');
-        }});
-      }}
-      updateNodeCount();
-    }}
-
-    function toggleType(type) {{
-      if (viewMode === 'macro') {{
-        switchMode('micro');
-      }}
-      typeFilters[type] = !typeFilters[type];
-      const el = document.getElementById('flt-' + type);
-      if (el) el.classList.toggle('dimmed', !typeFilters[type]);
-      updateNodeCount();
-    }}
-
-    function updateNodeCount() {{
-      const count = allNodes.filter(isNodeVisible).length;
-      document.getElementById('visibleCount').innerText = count + " Nodes";
-    }}
-
-    function resetView() {{
-      scale = 1;
-      offsetX = 0;
-      offsetY = 0;
-      selectedNode = null;
-    }}
-
-    function focusNode(node) {{
-      selectedNode = node;
-      scale = 1.6;
-      offsetX = (width / 2) - node.x * scale;
-      offsetY = (height / 2) - node.y * scale;
-      updateInspector(node);
-    }}
-
-    // Search Box
-    const searchInput = document.getElementById('searchInput');
-    searchInput.addEventListener('keydown', e => {{
-      if (e.key === 'Enter') {{
-        const q = searchInput.value.trim().toLowerCase();
-        if (!q) return;
-        const match = allNodes.find(n => n.label.toLowerCase().includes(q) || n.file.toLowerCase().includes(q));
-        if (match) {{
-          if (!isNodeVisible(match)) {{
-            switchMode('micro');
-          }}
-          focusNode(match);
-        }} else {{
-          alert('查無符合節點: ' + q);
-        }}
-      }}
-    }});
-
-    // Force simulation step
-    function stepSimulation(visNodes, visEdges) {{
-      const nLen = visNodes.length;
-      const k = Math.min(nLen, 400); // cap computation for ultra large set
-      for (let i = 0; i < k; i++) {{
-        for (let j = i + 1; j < k; j++) {{
-          const dx = visNodes[j].x - visNodes[i].x;
-          const dy = visNodes[j].y - visNodes[i].y;
-          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-          if (dist < 260) {{
-            const force = 100 / (dist * dist);
-            const fx = (dx / dist) * force;
-            const fy = (dy / dist) * force;
-            visNodes[i].vx -= fx;
-            visNodes[i].vy -= fy;
-            visNodes[j].vx += fx;
-            visNodes[j].vy += fy;
-          }}
-        }}
-      }}
-
-      visEdges.forEach(e => {{
-        const dx = e.targetNode.x - e.sourceNode.x;
-        const dy = e.targetNode.y - e.sourceNode.y;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const spring = (dist - 90) * 0.005;
-        e.sourceNode.vx += (dx / dist) * spring;
-        e.sourceNode.vy += (dy / dist) * spring;
-        e.targetNode.vx -= (dx / dist) * spring;
-        e.targetNode.vy -= (dy / dist) * spring;
-      }});
-
-      visNodes.forEach(n => {{
-        if (n === draggedNode) return;
-        n.vx += (width / 2 - n.x) * 0.0008;
-        n.vy += (height / 2 - n.y) * 0.0008;
-        n.vx *= 0.88;
-        n.vy *= 0.88;
-        n.x += n.vx;
-        n.y += n.vy;
-      }});
-    }}
-
-    function draw() {{
-      const visNodes = allNodes.filter(isNodeVisible);
-      const visEdges = allEdges.filter(e => isNodeVisible(e.sourceNode) && isNodeVisible(e.targetNode));
-
-      stepSimulation(visNodes, visEdges);
-      ctx.clearRect(0, 0, width, height);
-      ctx.save();
-      ctx.translate(offsetX, offsetY);
-      ctx.scale(scale, scale);
-
-      // Draw Edges
-      visEdges.forEach(e => {{
-        const isHighlight = selectedNode && (e.sourceNode === selectedNode || e.targetNode === selectedNode);
-        ctx.strokeStyle = isHighlight ? '#38bdf8' : '#334155';
-        ctx.lineWidth = isHighlight ? 2 : 1;
-        ctx.beginPath();
-        ctx.moveTo(e.sourceNode.x, e.sourceNode.y);
-        ctx.lineTo(e.targetNode.x, e.targetNode.y);
-        ctx.stroke();
-      }});
-
-      // Draw Nodes
-      visNodes.forEach(n => {{
-        const isSelected = n === selectedNode;
-        ctx.fillStyle = n.color;
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, isSelected ? n.radius + 5 : n.radius, 0, 2 * Math.PI);
-        ctx.fill();
-
-        if (isSelected) {{
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-        }}
-
-        // Label
-        ctx.fillStyle = '#f1f5f9';
-        ctx.font = isSelected ? 'bold 11px monospace' : '10px monospace';
-        ctx.fillText(n.label, n.x + n.radius + 4, n.y + 3);
-      }});
-
-      ctx.restore();
-      requestAnimationFrame(draw);
-    }}
-
-    draw();
-    updateNodeCount();
-
-    // Mouse interactions
-    canvas.addEventListener('mousedown', e => {{
-      const rect = canvas.getBoundingClientRect();
-      const mx = (e.clientX - rect.left - offsetX) / scale;
-      const my = (e.clientY - rect.top - offsetY) / scale;
-
-      const visNodes = allNodes.filter(isNodeVisible);
-      draggedNode = visNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.radius + 5);
-      if (draggedNode) {{
-        selectedNode = draggedNode;
-        updateInspector(draggedNode);
-      }} else {{
-        isPanning = true;
-        startX = e.clientX - offsetX;
-        startY = e.clientY - offsetY;
-      }}
-    }});
-
-    window.addEventListener('mousemove', e => {{
-      if (draggedNode) {{
-        const rect = canvas.getBoundingClientRect();
-        draggedNode.x = (e.clientX - rect.left - offsetX) / scale;
-        draggedNode.y = (e.clientY - rect.top - offsetY) / scale;
-      }} else if (isPanning) {{
-        offsetX = e.clientX - startX;
-        offsetY = e.clientY - startY;
-      }}
-    }});
-
-    window.addEventListener('mouseup', () => {{
-      draggedNode = null;
-      isPanning = false;
-    }});
-
-    canvas.addEventListener('wheel', e => {{
-      e.preventDefault();
-      const zoom = e.deltaY < 0 ? 1.12 : 0.88;
-      scale = Math.min(Math.max(0.25, scale * zoom), 3.5);
-    }});
-
-    function updateInspector(node) {{
-      const connectedEdges = allEdges.filter(e => e.sourceNode === node || e.targetNode === node);
-      const info = document.getElementById('node-info');
-      info.innerHTML = `
-        <h3>${{node.label}}</h3>
-        <p><strong>類型</strong>: <span class="tag">${{node.type}}</span></p>
-        <p><strong>檔案</strong>: <code style="font-size:0.75rem; color:#38bdf8;">${{node.file}}</code></p>
-        <p style="margin-top:6px;"><strong>關聯度 (Degree)</strong>: ${{connectedEdges.length}}</p>
-        <div style="margin-top:8px; max-height:140px; overflow-y:auto;">
-          ${{connectedEdges.map(e => `
-            <div style="font-size:0.75rem; color:#94a3b8; border-bottom:1px solid #1e293b; padding:2px 0;">
-              ${{e.sourceNode.label}} ➔ <em>${{e.relation}}</em> ➔ ${{e.targetNode.label}}
-            </div>
-          `).join('')}}
-        </div>
-      `;
-    }}
-  </script>
+  <script>{script_body}</script>
 </body>
 </html>
 """
@@ -1726,6 +1869,7 @@ def main():
     parser.add_argument("--symbol", type=str, help="One-symbol fast path: show definition source and all caller lines")
     parser.add_argument("--god-nodes", action="store_true", help="Display top God Nodes (central hubs)")
     parser.add_argument("--map", action="store_true", help="Output token-budgeted repo map (personalized PageRank)")
+    parser.add_argument("--fingerprints", action="store_true", help="Output dual-layer (exact + signature) file fingerprints and diff summary")
     parser.add_argument("--focus", action="append", default=[], help="Focus file(s) for personalized ranking; repeatable")
     parser.add_argument("--budget", type=int, default=1024, help="Token budget for --map (chars/4 estimate)")
     parser.add_argument("--out-dir", type=str, default="graph-out", help="Output directory for graph artifacts")
@@ -1738,12 +1882,22 @@ def main():
     graph = ArchitectureGraph()
     scanner = CodeAstScanner(root_dir=root_dir, graph=graph)
 
+    prev_fingerprints: Dict[str, Dict[str, str]] = {}
+    cache_path = out_dir / "graph.json"
+    if args.fingerprints and cache_path.exists():
+        try:
+            prev_raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(prev_raw, dict) and isinstance(prev_raw.get("file_fingerprints"), dict):
+                prev_fingerprints = prev_raw["file_fingerprints"]
+        except Exception:
+            prev_fingerprints = {}
+
     is_query_mode = bool(
         args.dead_code or args.diff_impact or args.impact or args.path
-        or args.god_nodes or args.map or args.cycles or args.symbol
+        or args.god_nodes or args.map or args.cycles or args.symbol or args.fingerprints
     )
     if is_query_mode:
-        scanner.scan_or_load_cached(out_dir / "graph.json")
+        scanner.scan_or_load_cached(cache_path)
     else:
         scanner.scan_repository()
 
@@ -1857,12 +2011,22 @@ def main():
         print(f"# ~{tokens} tokens / budget {args.budget}")
         return
 
+    if args.fingerprints:
+        curr_fps = scanner.last_fingerprints or compute_file_fingerprints(
+            root_dir, graph, list(scanner._collect_repo_mtimes().keys())
+        )
+        diff_summary = diff_fingerprints(prev_fingerprints, curr_fps)
+        print(json.dumps({"count": len(curr_fps), "diff": diff_summary, "fingerprints": curr_fps}, indent=2, ensure_ascii=False))
+        return
+
     # Default or --scan: Export full graph artifacts
     out_dir.mkdir(parents=True, exist_ok=True)
+    tracked_mtimes = scanner._collect_repo_mtimes()
     # 1. graph.json
     graph_json_data = {
         "schema_version": GRAPH_SCHEMA_VERSION,
-        "file_mtimes": scanner._collect_repo_mtimes(),
+        "file_mtimes": tracked_mtimes,
+        "file_fingerprints": compute_file_fingerprints(root_dir, graph, list(tracked_mtimes.keys())),
         "nodes": list(graph.nodes.values()),
         "edges": graph.edges
     }

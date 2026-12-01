@@ -8,6 +8,7 @@ local_guard.py - System 1 本機高速決策門禁與 Ponytail 階梯審查器 (
 import sys
 import os
 import re
+import math
 import json
 import time
 import socket
@@ -58,12 +59,33 @@ RESET = "\033[0m"
 
 # 常見硬編碼金鑰的正則特徵 (Level 0 物理阻斷)
 SECRET_PATTERNS = [
-    (r"(?:api[_-]?key|secret|token|password|passwd|auth)[\s:=]+['\"][A-Za-z0-9_\-\.]{16,}['\"]", "疑似硬編碼 API 金鑰/密鑰"),
+    (r"(?:api[_-]?key|secret|token|password|passwd|auth)[\s:=]+['\"]([A-Za-z0-9_\-\.\$\{\}<>\*]{16,})['\"]", "疑似硬編碼 API 金鑰/密鑰"),
     (r"(?<![a-zA-Z0-9])sk-[a-zA-Z0-9_\-]{20,}", "OpenAI / 服務金鑰 (sk-...)"),
     (r"ghp_[a-zA-Z0-9]{36,}", "GitHub Personal Access Token"),
     (r"AIza[0-9A-Za-z-_]{35}", "Google API Key"),
     (r"AKIA[0-9A-Z]{16}", "AWS Access Key ID"),
 ]
+
+_PLACEHOLDER_SECRET_RE = re.compile(
+    r"(?<![a-zA-Z0-9])(?:your|example|changeme|change[-_]?me|placeholder|replace|dummy|fake|sample|redacted|insert)(?![a-zA-Z0-9])|xxxx|0{8,}|\*{3,}|<[^>]*>|\$\{|\{\{|%\(|_here\b|-here\b",
+    re.IGNORECASE,
+)
+
+
+def _shannon_entropy(s: str) -> float:
+    """Calculate Shannon entropy in bits per character."""
+    if not s:
+        return 0.0
+    counts: Dict[str, int] = {}
+    for ch in s:
+        counts[ch] = counts.get(ch, 0) + 1
+    length = len(s)
+    return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
+
+def _is_low_signal_secret(val: str) -> bool:
+    """Return True if value is a placeholder or low-entropy string."""
+    return bool(_PLACEHOLDER_SECRET_RE.search(val)) or _shannon_entropy(val) < 2.6
 
 
 def parse_gate_yaml_simple(gate_file: Path) -> Tuple[List[str], int]:
@@ -83,9 +105,16 @@ def check_regex_secrets(text: str) -> List[str]:
     if not scan_text.strip():
         return []
     found = []
-    for pattern, desc in SECRET_PATTERNS:
-        if re.search(pattern, scan_text, re.IGNORECASE):
-            found.append(desc)
+    for idx, (pattern, desc) in enumerate(SECRET_PATTERNS):
+        for match in re.finditer(pattern, scan_text, re.IGNORECASE):
+            if idx == 0:
+                if not _is_low_signal_secret(match.group(1)):
+                    found.append(desc)
+                    break
+            else:
+                if not _PLACEHOLDER_SECRET_RE.search(match.group(0)):
+                    found.append(desc)
+                    break
     return found
 
 

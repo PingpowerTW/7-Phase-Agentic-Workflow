@@ -5,8 +5,11 @@ Pure Python standard library unittest.
 """
 
 import os
+import re
 import sys
 import math
+import base64
+import hashlib
 import subprocess
 import unittest
 import tempfile
@@ -20,6 +23,8 @@ from loop_graph import (
     ArchitectureGraph,
     CodeAstScanner,
     GraphVisualizer,
+    compute_file_fingerprints,
+    diff_fingerprints,
     generate_markdown_report,
     normalize_path
 )
@@ -472,6 +477,100 @@ class UserService {}
         self.assertEqual(res.returncode, 0)
         self.assertNotIn("===", res.stdout)
         self.assertNotIn("DIFF BLAST RADIUS", res.stdout)
+
+    def test_dual_layer_fingerprints_and_diff_classification(self):
+        """驗證 exact + signature 雙層指紋可區分函式體內修改、介面變更與搬移"""
+        (self.test_dir / "svc.py").write_text("def greet(name):\n    return f'hi {name}'\n", encoding="utf-8")
+        (self.test_dir / "legacy.py").write_text("def keep():\n    return 42\n", encoding="utf-8")
+
+        g1 = ArchitectureGraph()
+        s1 = CodeAstScanner(self.test_dir, g1)
+        s1.scan_repository()
+        fp1 = compute_file_fingerprints(self.test_dir, g1, ["svc.py", "legacy.py"])
+        self.assertIn("exact", fp1["svc.py"])
+        self.assertIn("signature", fp1["svc.py"])
+
+        # Body-only edit in svc.py; rename legacy.py -> moved.py
+        (self.test_dir / "svc.py").write_text("def greet(name):\n    return f'hello {name}!'\n", encoding="utf-8")
+        (self.test_dir / "legacy.py").rename(self.test_dir / "moved.py")
+
+        g2 = ArchitectureGraph()
+        s2 = CodeAstScanner(self.test_dir, g2)
+        s2.scan_repository()
+        fp2 = compute_file_fingerprints(self.test_dir, g2, ["svc.py", "moved.py"])
+
+        diff_body = diff_fingerprints(fp1, fp2)
+        self.assertEqual(diff_body["body_only_changed"], ["svc.py"])
+        self.assertEqual(diff_body["signature_changed"], [])
+        self.assertEqual(diff_body["moved"], ["legacy.py -> moved.py"])
+        self.assertEqual(diff_body["added"], [])
+        self.assertEqual(diff_body["removed"], [])
+
+        # Signature change (new function added)
+        (self.test_dir / "svc.py").write_text(
+            "def greet(name):\n    return f'hello {name}!'\n\ndef farewell():\n    return 'bye'\n",
+            encoding="utf-8",
+        )
+        g3 = ArchitectureGraph()
+        s3 = CodeAstScanner(self.test_dir, g3)
+        s3.scan_repository()
+        fp3 = compute_file_fingerprints(self.test_dir, g3, ["svc.py", "moved.py"])
+        diff_sig = diff_fingerprints(fp2, fp3)
+        self.assertEqual(diff_sig["signature_changed"], ["svc.py"])
+        self.assertEqual(diff_sig["body_only_changed"], [])
+
+    def test_render_html_csp_sha256_and_xss_hardening(self):
+        """驗證離線圖表 HTML 具備 SHA-256 CSP、connect-src 'none'、無 inline onclick 且跳脫惡意節點"""
+        g = ArchitectureGraph()
+        evil_label = "</script><img src=x onerror=alert(1)>"
+        g.add_node("mod:evil.py", evil_label, "module", "src/<evil>.py")
+        g.add_node("mod:ok.py", "ok.py", "module", "src/ok.py")
+        g.add_edge("mod:evil.py", "mod:ok.py", "imports")
+
+        html = GraphVisualizer.render_html(g)
+        self.assertIn('<meta http-equiv="Content-Security-Policy"', html)
+        self.assertIn("connect-src 'none'", html)
+        self.assertIn("script-src 'sha256-", html)
+        self.assertNotIn("onclick=", html)
+        self.assertNotIn("</script><img", html)
+        self.assertIn("function escapeHtml(", html)
+
+        csp_match = re.search(r"script-src 'sha256-([^']+)'", html)
+        self.assertIsNotNone(csp_match)
+        expected_hash = csp_match.group(1)
+
+        script_match = re.search(r"<script>([\s\S]*?)</script>\s*</body>", html)
+        self.assertIsNotNone(script_match)
+        actual_hash = base64.b64encode(hashlib.sha256(script_match.group(1).encode("utf-8")).digest()).decode("ascii")
+        self.assertEqual(actual_hash, expected_hash)
+
+    def test_legacy_cache_without_fingerprints_upgrades_automatically(self):
+        """驗證不含 file_fingerprints 的舊版 v2.0 快取會自動重建並寫入指紋"""
+        import json
+
+        (self.test_dir / "mod.py").write_text("def alpha():\n    return 1\n", encoding="utf-8")
+        g1 = ArchitectureGraph()
+        s1 = CodeAstScanner(self.test_dir, g1)
+        cache_file = self.test_dir / "graph-out" / "graph.json"
+        self.assertFalse(s1.scan_or_load_cached(cache_file))
+
+        # Strip file_fingerprints to simulate legacy v2.0 cache
+        legacy_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+        legacy_payload.pop("file_fingerprints", None)
+        cache_file.write_text(json.dumps(legacy_payload, indent=2), encoding="utf-8")
+
+        g2 = ArchitectureGraph()
+        s2 = CodeAstScanner(self.test_dir, g2)
+        self.assertFalse(s2.scan_or_load_cached(cache_file))
+        upgraded = json.loads(cache_file.read_text(encoding="utf-8"))
+        self.assertIn("file_fingerprints", upgraded)
+        self.assertIn("mod.py", upgraded["file_fingerprints"])
+
+        # Subsequent call hits cache and populates last_fingerprints
+        g3 = ArchitectureGraph()
+        s3 = CodeAstScanner(self.test_dir, g3)
+        self.assertTrue(s3.scan_or_load_cached(cache_file))
+        self.assertIn("mod.py", s3.last_fingerprints)
 
 
 if __name__ == "__main__":
