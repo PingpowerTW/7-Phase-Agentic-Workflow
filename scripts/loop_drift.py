@@ -349,6 +349,7 @@ def sync_ssot_to_submodule(root_dir: Path) -> int:
         "scripts/reflexion.py",
         "invariants.yaml",
         "AGENTS.md",
+        "GEMINI.md",
         "LOOP.md",
         "tests/test_local_guard.py",
         "tests/test_loop_drift.py",
@@ -377,7 +378,7 @@ def main():
     parser.add_argument("--files", nargs="*", help="Specific files to audit instead of git status")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     parser.add_argument("--root", type=str, default=None, help="Project root directory path")
-    parser.add_argument("--sync-ssot", action="store_true", help="Sync canonical root scripts/tests/AGENTS to 7-Phase-Agentic-Workflow/")
+    parser.add_argument("--sync-ssot", action="store_true", help="Sync canonical root scripts/tests/AGENTS/GEMINI/LOOP to 7-Phase-Agentic-Workflow/")
     args = parser.parse_args()
 
     root_dir = Path(args.root).resolve() if args.root else REPO_ROOT

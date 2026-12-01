@@ -4,6 +4,8 @@ Unit tests for loop_drift.py (Loop Sentinel Drift & Invariants Inspector)
 Pure Python unittest standard library.
 """
 
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -16,7 +18,7 @@ from datetime import datetime, timezone
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from loop_drift import DriftInspector
+from loop_drift import DriftInspector, sync_ssot_to_submodule
 
 
 class TestLoopDrift(unittest.TestCase):
@@ -158,6 +160,34 @@ Last run: {now_iso}
             self.assertEqual(res["status"], "CRITICAL")
             rules = [f["rule_id"] for f in res["findings"]]
             self.assertIn("INV_SAFE_03", rules)
+
+    def test_sync_ssot_includes_gemini_md(self):
+        """sync_ssot_to_submodule 必須同步 GEMINI.md 且具 SHA-256 冪等性與更新覆寫"""
+        sub_dir = self.test_dir / "7-Phase-Agentic-Workflow"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        for fname, content in (
+            ("AGENTS.md", "# AGENTS\n"),
+            ("GEMINI.md", "# GEMINI v2\n"),
+            ("LOOP.md", "# LOOP\n"),
+        ):
+            (self.test_dir / fname).write_text(content, encoding="utf-8")
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            copied = sync_ssot_to_submodule(self.test_dir)
+            self.assertEqual(copied, 3)
+            self.assertEqual(
+                (sub_dir / "GEMINI.md").read_text(encoding="utf-8"),
+                (self.test_dir / "GEMINI.md").read_text(encoding="utf-8"),
+            )
+            # 第二次無變動應冪等略過
+            self.assertEqual(sync_ssot_to_submodule(self.test_dir), 0)
+            # 更新 GEMINI.md 後應重新同步覆寫
+            (self.test_dir / "GEMINI.md").write_text("# GEMINI v3\n", encoding="utf-8")
+            self.assertEqual(sync_ssot_to_submodule(self.test_dir), 1)
+            self.assertEqual(
+                (sub_dir / "GEMINI.md").read_text(encoding="utf-8"),
+                "# GEMINI v3\n",
+            )
 
 
 if __name__ == "__main__":
