@@ -14,6 +14,7 @@ This file documents the autonomous and assisted loop operations for the AI optim
 - Cadence: On-demand (e.g. `/agy-studio` or task trigger)
 - Strategy: Isolated Git Worktree per task
 - Maker/Checker: Implementer creates diff; Verifier enforces Falsification Discipline.
+- Task Lock (Multi-Session): For tasks >3 sub-steps or spanning sessions, use an immutable JSON checklist (`scratch/tasks.json` or `.agent/tasks.json`, never repo root; `"passes": false` → `true` only after `verify` passes; see `promptcraft` §6).
 - Hard Gates: `gate.yaml` (physical denylist) & `invariants.yaml` (system invariant matrix).
 
 ## Safety & Invariants Gates

@@ -1,0 +1,79 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/secrets/**)",
+      "Read(**/credentials/**)",
+      "Read(**/exports/**)",
+      "Read(**/migrations/**)",
+      "Read(**/auth/**)",
+      "Read(**/billing/**)",
+      "Read(**/payments/**)",
+      "Read(**/mcp.json)",
+      "Read(**/.mcp.json)",
+      "Read(**/.terraform/**)",
+      "Read(**/k8s/production/**)",
+      "Read(**/*_key*)",
+      "Read(**/*_secret*)",
+      "Edit(**/.env)",
+      "Edit(**/.env.*)",
+      "Edit(**/secrets/**)",
+      "Edit(**/credentials/**)",
+      "Edit(**/exports/**)",
+      "Edit(**/migrations/**)",
+      "Edit(**/auth/**)",
+      "Edit(**/billing/**)",
+      "Edit(**/payments/**)",
+      "Edit(**/mcp.json)",
+      "Edit(**/.mcp.json)",
+      "Edit(**/.terraform/**)",
+      "Edit(**/k8s/production/**)",
+      "Edit(**/*_key*)",
+      "Edit(**/*_secret*)",
+      "Write(**/.env)",
+      "Write(**/.env.*)",
+      "Write(**/secrets/**)",
+      "Write(**/credentials/**)",
+      "Write(**/exports/**)",
+      "Write(**/migrations/**)",
+      "Write(**/auth/**)",
+      "Write(**/billing/**)",
+      "Write(**/payments/**)",
+      "Write(**/mcp.json)",
+      "Write(**/.mcp.json)",
+      "Write(**/.terraform/**)",
+      "Write(**/k8s/production/**)",
+      "Write(**/*_key*)",
+      "Write(**/*_secret*)",
+      "Grep(**/.env)",
+      "Grep(**/.env.*)",
+      "Grep(**/secrets/**)",
+      "Grep(**/credentials/**)",
+      "Grep(**/exports/**)",
+      "Grep(**/migrations/**)",
+      "Grep(**/auth/**)",
+      "Grep(**/billing/**)",
+      "Grep(**/payments/**)",
+      "Grep(**/mcp.json)",
+      "Grep(**/.mcp.json)",
+      "Grep(**/.terraform/**)",
+      "Grep(**/k8s/production/**)",
+      "Grep(**/*_key*)",
+      "Grep(**/*_secret*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import subprocess, sys; sys.exit(2 if subprocess.call([sys.executable, 'scripts/local_guard.py', '--git']) else 0)\""
+          }
+        ]
+      }
+    ]
+  }
+}
