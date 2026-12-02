@@ -572,6 +572,12 @@ class UserService {}
         self.assertTrue(s3.scan_or_load_cached(cache_file))
         self.assertIn("mod.py", s3.last_fingerprints)
 
+    def test_compute_file_fingerprints_uses_deferred_annotations(self):
+        """Python 3.10–3.12 相容性：前向參考 ArchitectureGraph 必須啟用延遲字串註記"""
+        src = (SCRIPTS_DIR / "loop_graph.py").read_text(encoding="utf-8")
+        self.assertIn("from __future__ import annotations", src)
+        self.assertIsInstance(compute_file_fingerprints.__annotations__.get("graph"), str)
+
 
 if __name__ == "__main__":
     unittest.main()

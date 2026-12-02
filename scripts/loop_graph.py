@@ -14,6 +14,8 @@ Inspired by Graphify:
    - graph-out/graph.html: Standalone, 100% offline interactive Canvas force-directed graph.
 """
 
+from __future__ import annotations
+
 import sys
 import os
 import re
