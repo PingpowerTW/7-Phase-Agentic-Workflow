@@ -45,7 +45,8 @@ description: >
   1. 沿著決策樹的依賴分支逐一深挖，戳破模糊假設。
   2. **一次只問 1~2 個最關鍵的決策問題**（附上你的 `(Recommended)` 推薦選項與理由；發起提問時強制遵守 `goto=END` 澄清尾端短路，立即結束回合等待拍板，嚴禁邊問邊改），禁止一次丟出十幾個問題轟炸。
   3. **BTC 熱力學門禁**：面臨核心演算法或複雜邊界時，若信任評分 $T < 0.65$（或行為探針熵值 $\sigma_{\text{calib}} > 0.4$），**強制觸發主動棄權 (ABSTAIN)**，停下提問，絕不硬寫幻覺代碼。
-  4. **`/spec` 收斂邊界 (What/Why vs How)**：Phase 0 規格僅鎖定 **What、Why、明確排除項 (Non-Goals) 與驗收標準**，嚴禁在規格階段混入具體實作程式碼。
+  4. **`/spec` 收斂邊界 (What/Why vs How & Delta Specs)**：Phase 0 規格僅鎖定 **What、Why、明確排除項 (Non-Goals) 與驗收標準**，嚴禁在規格階段混入具體實作程式碼。若要變更**已上線的功能或既有規格**（吸收自 `addyosmani/agent-skills` #383），嚴禁重寫整份原規格，改寫精簡的 **Spec Delta**（僅含 `Objective`、`Current Behavior`、`New Behavior`、`Success Criteria`、`Boundary Deltas`），待上線後再併回主規格。
+  5. **TRIZ 假妥協矛盾消解（`Inventive Catalyst`，吸收自 `google/elephant-goldfish-model`）**：在 Phase 0/3 規格與架構反詰問中，遇到「為了提升 X 必須犧牲 Y（如：高吞吐 vs. 一致性、擴充性 vs. 簡潔度）」的假兩難時，主動以架構分離（時間分離、讀寫分離、Functional Core / Imperative Shell）消解矛盾，拒絕未經檢驗的降級妥協。
 
 ## 5. 目標驅動執行與 Phase 3 最小里程碑 (Goal-Driven Execution & Milestones)
 
@@ -55,5 +56,7 @@ description: >
   - 「修復 Bug」➔ 先寫重現測試確認失敗（Fail-Before-Pass），再修復至綠燈。
   - 「重構代碼」➔ 確保重構前後既有測試 100% 通過且外部行為不變。
 - **Phase 3 最小垂直里程碑 (`project-planner`)**：跨模組任務依「相依性拓撲 + 垂直可驗證切片」拆解為 **最多 3 個里程碑**，格式為 `1. [Step / 修改檔案] → verify: [一行可執行驗證指令]`。
+- **長任務 JSON 鎖定 (`tasks.json`)**：Phase 3 里程碑維持 ≤3 階段；若單階段細步 >3 項或跨回合，依 `promptcraft` §6 於 `scratch/` 或 `.agent/tasks.json` 初始化 JSON 任務鎖（`"passes": false`，禁落根目錄）。
+- **0→1 產品原型分流 (`Be Ambitious` 例外)**：本指南之「零投機／最小改動」適用於既有系統修補、重構與治理；若使用者明確要求 0→1 打造完整 UI／儀表板／原型並指定 `be ambitious`，則以完整互動與邊界體驗為交付標準。
 - **真實需求驗收 (Verify Beyond Passing Tests)**：優先使用專案既有工具鏈驗證，不殘留臨時測試檔；驗收必須直接對齊業務需求，嚴禁為求綠燈而弱化斷言或寫假測試。
 - 在使用者確認規格與計畫前，嚴禁直接跨入 Phase 4 動手改代碼。

@@ -70,7 +70,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -c \"import subprocess, sys; sys.exit(2 if subprocess.call([sys.executable, 'scripts/local_guard.py', '--git']) else 0)\""
+            "command": "python -c \"import os, pathlib, subprocess, sys; p = pathlib.Path(os.environ.get('CLAUDE_PROJECT_DIR', '.')) / 'scripts' / 'local_guard.py'; r = subprocess.run([sys.executable, str(p), '--git'], capture_output=True, text=True, encoding='utf-8', errors='replace'); (sys.stderr.write(r.stdout + r.stderr), sys.exit(2)) if r.returncode else sys.exit(0)\""
           }
         ]
       }
