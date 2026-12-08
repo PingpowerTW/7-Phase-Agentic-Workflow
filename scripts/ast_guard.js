@@ -383,8 +383,8 @@ function auditFile(filePath, codeOverride = null) {
 
 function getGitChangedFiles() {
   try {
-    const diff = execSync('git diff --name-only HEAD', { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] });
-    const cached = execSync('git diff --cached --name-only', { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] });
+    const diff = execSync('git -c core.quotepath=false diff --name-only HEAD', { encoding: 'utf-8', timeout: 10000, stdio: ['pipe', 'pipe', 'ignore'] });
+    const cached = execSync('git -c core.quotepath=false diff --cached --name-only', { encoding: 'utf-8', timeout: 10000, stdio: ['pipe', 'pipe', 'ignore'] });
     const all = new Set([
       ...diff.split('\n').map(s => s.trim()),
       ...cached.split('\n').map(s => s.trim())

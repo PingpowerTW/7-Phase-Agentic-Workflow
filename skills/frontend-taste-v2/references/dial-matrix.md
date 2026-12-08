@@ -59,3 +59,15 @@ Use these (or user-overridden values) as global variables. Cross-references thro
 * **8-10 (Cockpit):** Tight paddings. No card boxes; 1px lines separate data. Mandatory: `font-mono` for all numbers.
 
 ---
+
+## Surface Modes (Operate / Read / Persuade & Experience)
+
+Before applying aesthetic personality, classify the surface mode so visual expression never breaks usability:
+
+| Mode | Examples | Hard Boundary |
+|---|---|---|
+| **Operate** | Dashboards, admin tools, editors, SaaS workflows | Visual style contributes **only 4 things**: typography, palette, density, and **1 signature move**. Never override navigation models, layout geometry, or standard platform controls (no terminal/cockpit costume over working UI). |
+| **Read** | Docs, articles, changelogs, knowledge bases | Visual style owns the **frame** (masthead, rail, section openers, code/table styling). The **reading column** stays calm: readable body face, real contrast, `60-75ch` measure, zero background performance behind running text. |
+| **Persuade & Experience** | Landing pages, marketing, brand/editorial showcases | The visual world may carry page structure and material, but must remain a **working web page** rather than a painted poster. The primary CTA must be a real, working control on-page (not a decorative placeholder). |
+
+---

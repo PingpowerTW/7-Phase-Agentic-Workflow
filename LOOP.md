@@ -30,7 +30,7 @@ This file documents the autonomous and assisted loop operations for the AI optim
   - **Strike 2 (兩振出局，`max_attempts: 2`)**：若連續 2 次修復未收斂，嚴禁第 3 次向前修補。
 - **Circuit Breaker Action**:
   1. 立即於 0.05 秒內執行物理回滾 (`python scripts/local_guard.py --rollback --reflexion "<反思>"`)，抹除失敗代碼與毒化上下文，並沉澱至 `.agent/eval_incidents.jsonl` 與 `.agent/SNAPSHOT.jsonl`。
-  2. 激活 `loop-budget.md` 之緊急停止標記 (`loop-pause-all: true`)。
+  2. 確認 `docs/archive/governance/loop-budget.md` 既有範本或立即停機向人類回報。
   3. 強制落實 N1 阻斷：禁止封裝長期里程碑快照或執行記憶蒸餾，防止錯誤經驗污染長期知識庫。
   4. 手動更新 `STATE.md` Watch List 並向人類操作員請求協助（Escalate to Human）。
 
@@ -51,11 +51,7 @@ This file documents the autonomous and assisted loop operations for the AI optim
   - 全庫確定性 AST 與政策拓撲掃描：`python scripts/loop_graph.py --scan` (產出 `graph.json`, `graph.html`, `GRAPH_REPORT.md`)
   - 改動衝擊半徑分析：`python scripts/loop_graph.py --impact <file_path>` (計算下游被波及的模組與測試)
   - 核心神節點監控：`python scripts/loop_graph.py --god-nodes`
-- **Fleet Registry & Tool Scoping**: 依據 `fleet-registry.md` 實施最小權限代理人分工。
-- **Memory Tiers**: 依據 `memory-tiers.md` 維護 L1 (Working), L2 (Episodic), L3 (Semantic) 記憶架構。
-- **Budget policy**: `loop-budget.md`
-- **Run history log**: `loop-run-log.md`
-- **Kill switch**: `loop-pause-all` flag in `loop-budget.md`
+- **Archived Governance Templates**: 歷史治理範本（`fleet-registry.md`、`memory-tiers.md`、`loop-budget.md`、`loop-run-log.md`）已歸檔於 `docs/archive/governance/`，現行硬不變量以根目錄 `AGENTS.md`、`gate.yaml`、`invariants.yaml` 與 `STATE.md` 為唯一真實來源。
 
 ## Procedural Caching (三次重複即編譯 / CPU-ARC Protocol)
 - **觸發門檻 (Rule of Three)**：僅限同構推理任務（equirational）重複執行 `≥ 3` 次且具明確可參數化輸入／輸出；一次性功能開發、開放式架構設計、探索性除錯**禁止套用**（避免 13x–84x 建構成本倒虧）。

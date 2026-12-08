@@ -162,23 +162,28 @@ Last run: {now_iso}
             self.assertIn("INV_SAFE_03", rules)
 
     def test_sync_ssot_includes_gemini_md(self):
-        """sync_ssot_to_submodule 必須同步 GEMINI.md 且具 SHA-256 冪等性與更新覆寫"""
+        """sync_ssot_to_submodule 必須同步共有治理與腳本檔且具 SHA-256 冪等性與更新覆寫"""
         sub_dir = self.test_dir / "7-Phase-Agentic-Workflow"
         sub_dir.mkdir(parents=True, exist_ok=True)
+        (self.test_dir / "scripts").mkdir(parents=True, exist_ok=True)
         for fname, content in (
             ("AGENTS.md", "# AGENTS\n"),
             ("GEMINI.md", "# GEMINI v2\n"),
             ("LOOP.md", "# LOOP\n"),
+            ("layers.json", "{}\n"),
+            ("scripts/swc_extractor.js", "// swc\n"),
+            ("scripts/guard.ps1", "# ps1\n"),
         ):
             (self.test_dir / fname).write_text(content, encoding="utf-8")
 
         with contextlib.redirect_stdout(io.StringIO()):
             copied = sync_ssot_to_submodule(self.test_dir)
-            self.assertEqual(copied, 3)
-            self.assertEqual(
-                (sub_dir / "GEMINI.md").read_text(encoding="utf-8"),
-                (self.test_dir / "GEMINI.md").read_text(encoding="utf-8"),
-            )
+            self.assertEqual(copied, 7)
+            for rel in ("GEMINI.md", "gate.yaml", "layers.json", "scripts/swc_extractor.js", "scripts/guard.ps1"):
+                self.assertEqual(
+                    (sub_dir / rel).read_text(encoding="utf-8"),
+                    (self.test_dir / rel).read_text(encoding="utf-8"),
+                )
             # 第二次無變動應冪等略過
             self.assertEqual(sync_ssot_to_submodule(self.test_dir), 0)
             # 更新 GEMINI.md 後應重新同步覆寫
@@ -188,6 +193,22 @@ Last run: {now_iso}
                 (sub_dir / "GEMINI.md").read_text(encoding="utf-8"),
                 "# GEMINI v3\n",
             )
+
+    def test_secret_scan_matches_local_guard_entropy_and_placeholders(self):
+        """驗證 loop_drift 金鑰掃描與 local_guard 單一來源一致：放行 placeholder/低熵，攔截 Base64 真金鑰"""
+        dev_file = self.test_dir / "config_dev.py"
+        dev_file.write_text(
+            'api_key = "your_local_dev_key_123456"\npassword = "aaaaaaaaaaaaaaaaaaaa"\n',
+            encoding="utf-8",
+        )
+        inspector = DriftInspector(root_dir=self.test_dir)
+        res_dev = inspector.audit(target_files=["config_dev.py"])
+        self.assertNotIn("INV_SAFE_01", [f["rule_id"] for f in res_dev["findings"]])
+
+        real_file = self.test_dir / "real_b64.py"
+        real_file.write_text('api_key = "' + 'Ab3/9xK+Lm2pQr8sT4uV==' + '"\n', encoding="utf-8")
+        res_real = inspector.audit(target_files=["real_b64.py"])
+        self.assertIn("INV_SAFE_01", [f["rule_id"] for f in res_real["findings"]])
 
 
 if __name__ == "__main__":

@@ -108,6 +108,17 @@ If your output contains a single `—` or `–` anywhere visible to the user, th
 
 This rule is non-negotiable. The agent has historically ignored em-dash limits when phrased as "use sparingly." The phrasing here is binary: zero em-dashes.
 
+### 9.H Craft Floor (High-Signal Details & Bans)
+
+* **Theme browser surfaces:** Theme `::selection`, caret color, custom scrollbars, focus rings, `text-underline-offset`, and `font-variant-numeric: tabular-nums` from the palette. Leaving browser defaults unstyled is the clearest tell of an assembled template.
+* **Kicker / eyebrow restraint:** Drop decorative kicker/eyebrow labels above headings by default so the heading carries its own weight; only when a brief explicitly calls for category labels, respect the `engineering-directives.md` cap (max 1 per 3 sections) and `ux-audit.md` tracking rules (section numbering bans remain in `9.F`).
+* **Ghost card, hard shadow, one-sided bar & tinted-surface contrast:**
+  * Declare elevation **once** (border **or** shadow; never a `1px` border under a wide soft shadow; Glassmorphism's `1px` inner border + `inset` refraction highlight is exempt, see `engineering-directives.md`).
+  * Ban `4px 4px 0` hard offset shadows outside true neobrutalist briefs.
+  * Ban one-sided accent bars on rounded boxes (use a full border, a surface tint, or a leading icon/label).
+  * On colored surfaces, tint secondary text from that hue or the foreground color, never neutral gray.
+* **Organic contours:** Never approximate photographic or organic subject cutouts with circles, polygons, or radial-gradient masks; derive an alpha matte or use a real cutout asset.
+
 ---
 
 

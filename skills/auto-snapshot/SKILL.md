@@ -15,7 +15,7 @@ description: "本地持久化 AI 記憶引擎（snapshot/handoff/recover/decisio
 |:---|:---|:---|
 | **`milestone`** | 完成功能、修復 Bug 或通過 Phase 5 | `auto-snapshot capture milestone "變更摘要" --files "a.ts,b.ts" --tags "feat"` |
 | **`decision`**<br>*(ADR 決策)* | 做出技術選型、架構取捨或安全規範定案 | `auto-snapshot capture decision "決策標題" --decision "背景Context + 決策內容 + 取捨後果(Trade-offs)" --tags "arch,adr"` |
-| **`handoff`**<br>*(Session 交接)* | 完成階段準備開新對話、或上下文達 10~15 輪 | `auto-snapshot capture handoff "進度總結" --completed "已完成" --in-progress "進行中" --pending "待辦" --next-action "下一步"` |
+| **`handoff`**<br>*(Session 交接)* | 完成階段準備開新對話、或上下文達 75%–85% 高水位 | `auto-snapshot capture handoff "進度總結" --completed "已完成" --in-progress "進行中" --pending "待辦" --next-action "下一步"` |
 | **`phase_switch`** | 跨 Phase 切換（如 Phase 3 規劃 ➔ Phase 4 實作） | `auto-snapshot capture phase_switch "Phase 3 -> 4" --summary "規格已鎖定"` |
 | **`periodic`** | 長對話超過 15 輪之自動安全備份 | 自動觸發，防止意外中斷失憶 |
 

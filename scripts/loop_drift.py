@@ -49,11 +49,14 @@ def get_git_changed_files(repo_root: Path) -> List[str]:
     """Retrieve modified, staged, or untracked files via git status (excluding submodules/dirs)."""
     try:
         res = subprocess.run(
-            ["git", "status", "--porcelain", "-uall", "--ignore-submodules"],
+            ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall", "--ignore-submodules"],
             cwd=repo_root,
             capture_output=True,
             text=True,
-            check=True
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+            timeout=10,
         )
         changed = []
         for line in res.stdout.splitlines():
@@ -71,11 +74,6 @@ def get_git_changed_files(repo_root: Path) -> List[str]:
 
 class DriftInspector:
     """Core Sentinel engine auditing drift and invariants."""
-
-    # Regex heuristic for hardcoded secrets (supports quoted and unquoted YAML/properties values)
-    SECRET_PATTERN = re.compile(
-        r"""(?i)(?:api[_-]?key|secret|private[_-]?key|auth[_-]?token|bearer)\s*[:=]\s*['"]?([A-Za-z0-9_\-\.\+\/]{16,})['"]?"""
-    )
 
     def __init__(self, root_dir: Optional[Path] = None):
         self.root = root_dir or REPO_ROOT
@@ -165,22 +163,9 @@ class DriftInspector:
         if full_path.stat().st_size > 500_000:
             return
 
-        _DUMMY_MARKERS = ("fake", "mock", "dummy", "placeholder", "example")
         try:
             content = full_path.read_text(encoding="utf-8", errors="replace")
             for idx, line in enumerate(content.splitlines(), start=1):
-                m = self.SECRET_PATTERN.search(line)
-                if m:
-                    val_lower = m.group(1).lower()
-                    if any(dummy in val_lower for dummy in _DUMMY_MARKERS):
-                        continue
-                    self.log_finding(
-                        rule_id="INV_SAFE_01",
-                        severity="CRITICAL",
-                        message=f"Potential hardcoded secret detected at line {idx}",
-                        file_path=relative_path
-                    )
-                    break
                 if check_regex_secrets(line):
                     self.log_finding(
                         rule_id="INV_SAFE_01",
@@ -347,7 +332,11 @@ def sync_ssot_to_submodule(root_dir: Path) -> int:
         "scripts/loop_graph.py",
         "scripts/dag_runner.py",
         "scripts/reflexion.py",
+        "scripts/swc_extractor.js",
+        "scripts/guard.ps1",
         "invariants.yaml",
+        "gate.yaml",
+        "layers.json",
         "AGENTS.md",
         "GEMINI.md",
         "LOOP.md",

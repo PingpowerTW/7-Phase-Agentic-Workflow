@@ -3,7 +3,7 @@ name: design-taste-frontend
 description: "Phase 3 & 4 反罐頭前端視覺/互動總擎（含 gsap-motion, cinematic-ui, landing-page-architect, ux-audit）。觸發：frontend-taste-v2, frontend-design, gsap, cinematic-ui, landing-page, ux-audit, 前端設計, 落地頁, 網頁改版."
 ---
 
-# 🎨 tasteskill: Anti-Slop Frontend & UX Engine (8-in-1 Modular Architecture)
+# 🎨 tasteskill: Anti-Slop Frontend & UX Engine (9-in-1 Modular Architecture)
 
 > **Token Economy Notice**: 本技能採用分層按需載入架構（主檔控制在 9 KB 內）。核心執行迴圈與硬性規範見下方，深度領域模組存放於 `./references/`，僅在任務涉及該領域時按需讀取。
 
@@ -11,14 +11,15 @@ description: "Phase 3 & 4 反罐頭前端視覺/互動總擎（含 gsap-motion, 
 
 | 參考模組 (`./references/`) | 涵蓋範圍 | 何時讀取 (When to Read) |
 |---|---|---|
-| [`references/dial-matrix.md`](references/dial-matrix.md) | 三大旋鈕 (Variance, Motion, Density) 1-10 級校準與預設集 | 需要微調視覺獨特性、動畫節奏或資訊密度時 |
+| [`references/dial-matrix.md`](references/dial-matrix.md) | 三大旋鈕 (Variance, Motion, Density) 校準與 Surface Modes (Operate/Read/Persuade) | 需要微調視覺獨特性、動畫節奏、資訊密度或切換介面模式時 |
 | [`references/design-systems.md`](references/design-systems.md) | 官方設計系統映射 (M3, Fluent, Carbon, Polaris, Radix, shadcn) | 選擇或安裝企業級 UI 套件時 |
 | [`references/engineering-directives.md`](references/engineering-directives.md) | 字體、色彩、材質、Sticky-Stack/橫向滾動骨架與深色模式 | 實作進階版面、滾動視差或主題鎖定時 |
-| [`references/anti-slop-guide.md`](references/anti-slop-guide.md) | AI 罐頭特徵黑名單、Hallmark 5 維度評分與詞彙庫 | 執行視覺品質審查與 Anti-Slop 檢查時 |
+| [`references/anti-slop-guide.md`](references/anti-slop-guide.md) | AI 罐頭特徵黑名單、Craft Floor 細節底線、Hallmark 5 維度評分與詞彙庫 | 執行視覺品質審查與 Anti-Slop 檢查時 |
 | [`references/gsap-motion.md`](references/gsap-motion.md) | GSAP 3、ScrollTrigger、`useGSAP` 生命週期清理與 GPU 加速 | 實作複雜時間軸動畫或滾動視差時 |
 | [`references/cinematic-ui.md`](references/cinematic-ui.md) | 電影級敘事光影（諾蘭幾何、魏斯安德森對稱、維勒納夫巨構） | 打造品牌敘事、作品集或沉浸式視覺頁時 |
 | [`references/landing-page-cro.md`](references/landing-page-cro.md) | 高轉換落地頁 (CRO)：AIDA/PAS 文案、Hero、Social Proof、定價表 | 設計 SaaS / 產品行銷落地頁時 |
-| [`references/ux-audit.md`](references/ux-audit.md) | 格式塔心理學、費茨定律、44px 熱區、40% Disabled Opacity 量化審查 | 執行 `/ui-check`、UX 易用性與無障礙審查時 |
+| [`references/ux-audit.md`](references/ux-audit.md) | 格式塔心理學、費茨定律、44px 熱區、40% Disabled Opacity 與認知負荷三維度審查 | 執行 `/ui-check`、UX 易用性與無障礙審查時 |
+| [`references/modern-web-platform.md`](references/modern-web-platform.md) | Google Chrome Modern Web 標準：Top-Layer (`<dialog>`/`popover`/`@starting-style`)、`interpolate-size`、`field-sizing`、`:user-invalid`、CJK IME 防呆與 WebMCP | 實作彈窗、表單驗證、自適應輸入框、深淺色 Token、CWV 優化或瀏覽器端 Agent 工具時 |
 
 ---
 
@@ -38,7 +39,7 @@ description: "Phase 3 & 4 反罐頭前端視覺/互動總擎（含 gsap-motion, 
 
 - **React / Next.js (RSC 優先)**：預設 Server Components；凡使用狀態、事件、Motion 或 GSAP 的互動節點，必須拆為獨立 Leaf Client Component (`'use client'`)。
 - **Tailwind CSS + `shadcn/ui`**：優先使用語意化 CSS 變數 Token（`bg-surface-primary` 等），禁止隨意混用兩套 UI 庫。
-- **原生與Ponytail 優先**：能用原生 HTML 表單與 CSS Grid (`grid-cols-1 md:grid-cols-3 gap-6`、`minmax()`、`clamp()`) 解決者，禁止手算 Flexbox 百分比或用 `useState` 追蹤連續滾動/滑鼠座標（改用 CSS 或 Motion `useMotionValue`）。
+- **原生與Ponytail 優先**：能用原生 HTML 表單與 CSS Grid (`grid-cols-1 md:grid-cols-3 gap-6`、`minmax()`、`clamp()`) 解決者，禁止手算 Flexbox 百分比或用 `useState` 追蹤連續滾動/滑鼠座標（改用 CSS 或 Motion `useMotionValue`）。彈窗/下拉優先用原生 `<dialog closedby="any">`、`popover` + Invoker (`commandfor`/`command`) 與 `@starting-style` + `transition-behavior: allow-discrete`；自然高度動畫用 `interpolate-size: allow-keywords`（禁 `max-height: 999px`）；自適應輸入框用 `field-sizing: content`（禁 JS `scrollHeight`）；表單驗證用 `:user-invalid`；**攔截 `keydown` `Enter` 送出強制加 `if (e.nativeEvent.isComposing || e.keyCode === 229) return;` 防中文選字誤送出 (`INV_WEB_01`)**。
 - **Viewport 與熱區穩定度**：
   - 全屏 Hero 強制使用 `min-h-[100dvh]`，**嚴禁使用 `h-screen`**（防手機瀏覽器網址列跳動）。
   - 所有可點擊按鈕/連結最小熱區 `min-h-[44px] min-w-[44px]`；Disabled 狀態統一 `opacity-40 cursor-not-allowed`。
@@ -71,5 +72,5 @@ description: "Phase 3 & 4 反罐頭前端視覺/互動總擎（含 gsap-motion, 
 - [ ] **Hero 符合首屏紀律**：使用 `min-h-[100dvh]`、主標題 ≤ 2 行、副標 ≤ 20 字、CTA 首屏無需滾動即可見、最多 4 個文字元素？
 - [ ] **版面節奏與彈性排版 (Resilient Text)**：無連續 3 個區塊使用相同的 Zigzag 版型；標題具 `text-wrap: balance`、窄容器具 `min-w-0` + `overflow-wrap: anywhere`、Chip/Badge 於 320px 不破版？
 - [ ] **真實 API 與圖片**：無寫死假陣列冒充 API、無純 `div` 假截圖、無壓在圖片上的無意義標籤膠囊？
-- [ ] **互動與 WCAG 2.2 AA 完整**：點擊熱區 ≥ 44px、Sticky 列設定 `scroll-padding` 防遮擋鍵盤焦點 (`Focus Not Obscured`)、裝飾圖示加 `aria-hidden="true"`、密碼欄允許貼上、具備 Skeleton/Empty/Error 狀態、動畫支援 `prefers-reduced-motion`？
+- [ ] **互動與 WCAG 2.2 AA 完整**：點擊熱區 ≥ 44px、Sticky 列設定 `scroll-padding` 防遮擋鍵盤焦點 (`Focus Not Obscured`)、裝飾圖示加 `aria-hidden="true"`、密碼欄允許貼上、表單採 `:user-invalid` 互動後驗證、`Enter` 送出具備 CJK IME `!isComposing` 防呆 (`INV_WEB_01`)、LCP 圖片設 `fetchpriority="high"` 且無 `loading="lazy"`、具備 Skeleton/Empty/Error 狀態、動畫支援 `prefers-reduced-motion`？
 - [ ] **單一组件 ≤ 200 行**，且互動邏輯已隔離於 `'use client'` 葉節點？

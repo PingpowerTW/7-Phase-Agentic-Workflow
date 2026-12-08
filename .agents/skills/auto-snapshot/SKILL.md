@@ -1,9 +1,6 @@
 ---
 name: auto-snapshot
-description: >
-  Phase 6 與跨階段本地持久化 AI 記憶引擎（整合 auto-snapshot、session-handoff 對話交接、context-recovery 記憶恢復、decision-logger ADR 決策紀錄與 work-resume-sop 恢復健康檢查）。
-  自動擷取 milestone, phase_switch, handoff, decision, periodic 五種結構化快照至 .agent/SNAPSHOT.jsonl，並同步維護 STATE.md 狀態脊椎。
-  觸發詞：/snapshot, /recover, auto-snapshot, 快照, 存檔, 恢復記憶, 交接, 記錄決策, 繼續, resume, session-handoff, context-recovery, decision-logger.
+description: "本地持久化 AI 記憶引擎（snapshot/handoff/recover/decision）。觸發：/snapshot, /recover, auto-snapshot, 快照, 存檔, 恢復記憶, 交接, 記錄決策, resume."
 ---
 
 # ⚡ auto-snapshot — 7-Phase 本地持久化記憶、交接與恢復引擎 (5-in-1 Edition)
@@ -18,7 +15,7 @@ description: >
 |:---|:---|:---|
 | **`milestone`** | 完成功能、修復 Bug 或通過 Phase 5 | `auto-snapshot capture milestone "變更摘要" --files "a.ts,b.ts" --tags "feat"` |
 | **`decision`**<br>*(ADR 決策)* | 做出技術選型、架構取捨或安全規範定案 | `auto-snapshot capture decision "決策標題" --decision "背景Context + 決策內容 + 取捨後果(Trade-offs)" --tags "arch,adr"` |
-| **`handoff`**<br>*(Session 交接)* | 完成階段準備開新對話、或上下文達 10~15 輪 | `auto-snapshot capture handoff "進度總結" --completed "已完成" --in-progress "進行中" --pending "待辦" --next-action "下一步"` |
+| **`handoff`**<br>*(Session 交接)* | 完成階段準備開新對話、或上下文達 75%–85% 高水位 | `auto-snapshot capture handoff "進度總結" --completed "已完成" --in-progress "進行中" --pending "待辦" --next-action "下一步"` |
 | **`phase_switch`** | 跨 Phase 切換（如 Phase 3 規劃 ➔ Phase 4 實作） | `auto-snapshot capture phase_switch "Phase 3 -> 4" --summary "規格已鎖定"` |
 | **`periodic`** | 長對話超過 15 輪之自動安全備份 | 自動觸發，防止意外中斷失憶 |
 
@@ -30,9 +27,13 @@ description: >
 
 當開啟新對話、使用者輸入 `/recover`、或說「繼續 / 繼續處理 / resume」時，依序執行以下 3 步：
 
-1. **瞬間載入本地記憶（YOCO + SWA Bounded Replay 免盲目探索）**：
+1. **瞬間載入本地記憶（YOCO + LSA 三段式語意桶 + SWA Bounded Replay 免盲目探索）**：
    - **Global Block State（全域共享錨點）**：先讀 `STATE.md` 掌握當前進行中任務與觀察清單（如 DeepInfer YOCO Layer 20 全域 KV，跨 Session 持久複用）。
-   - **SWA Bounded Replay（有界後綴重播，O(1) 成本）**：執行 Engram 正規化指紋檢索 `auto-snapshot recover --query "<當前任務關鍵字>"`（預設 `--keep 7` = 活躍視窗 `W=5` + 兩振回退緩衝 `K=2`，嚴禁全量重讀歷史 JSONL）。若顯示 `✅ 本地記憶覆蓋查詢`，直接採用本地記憶，跳過遠端檢索以節省 40%~50% Token。
+   - **LSA 三段式快照召回（`J_i = Sink ∪ Ward-Bucket-Top-k ∪ SWA-Window`，arXiv:2610.42147v2）**：執行 `python scripts/capsule.py recover --query "<當前任務關鍵字>"`（或 `auto-snapshot recover --query "<當前任務關鍵字>"`）：
+     1. **Sink ($n_{\mathrm{sink}}=2$)**：固定保留專案最初的根基架構與核心契約快照；
+     2. **Long-Range Ward 語意桶 ($\text{Top-}k=4$)**：將中段歷史快照經 Engram 64 維 L2 歸一化後，以 **Ward 最小變異數法（Ward's Method, $n_b^{\max}=8$）** 聚類成語意桶，僅對桶質心 $c_b$ 評分並展開最相關的遠程踩坑決策（次線性成本，嚴禁全量重讀歷史 JSONL）；
+     3. **SWA Window ($n_w=5$)**：固定保留最近活躍滑動視窗快照。
+     若顯示 `✅ 本地記憶覆蓋查詢`，直接採用本地記憶，跳過遠端檢索以節省 40%~50% Token。
 2. **工作恢復健康快檢 (Work Resume Health Check)**：
    - 在動手寫新代碼前，先確認 `git status --short` 工作區是否乾淨，並對受影響範圍跑一次輕量門禁（如 `python scripts/local_guard.py --git` 或既有單元測試），確認基準線為綠燈後再繼續未完成任務。
 3. **報到格式（控制在 8 行內）**：

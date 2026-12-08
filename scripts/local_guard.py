@@ -38,6 +38,7 @@ from loop_gate import (  # noqa: E402
     parse_gate_yaml,
     load_anchored_gate_yaml,
     evaluate_path_policy,
+    is_traversal_path,
 )
 
 # 插拔式設定：可隨時透過環境變數無痛替換模型與服務端點
@@ -59,7 +60,9 @@ RESET = "\033[0m"
 
 # 常見硬編碼金鑰的正則特徵 (Level 0 物理阻斷)
 SECRET_PATTERNS = [
-    (r"(?:api[_-]?key|secret|token|password|passwd|auth)[\s:=]+['\"]([A-Za-z0-9_\-\.\$\{\}<>\*]{16,})['\"]", "疑似硬編碼 API 金鑰/密鑰"),
+    (r"(?:api[_-]?key|auth[_-]?token|private[_-]?key|secret|token|password|passwd|auth|bearer)[\s:=]+['\"]([A-Za-z0-9_\-\.\+\/=\$\{\}<>\*]{16,})['\"]", "疑似硬編碼 API 金鑰/密鑰"),
+    (r"(?:^|[\s,{])(?:api[_-]?key|auth[_-]?token|private[_-]?key|secret|token|password|passwd|auth|bearer)\s*[:=]\s*([A-Za-z0-9_\-\+\/=]{16,})(?=\s*(?:#|$))", "疑似硬編碼 API 金鑰/密鑰"),
+    (r"\bBearer\s+([A-Za-z0-9_\-\.\+\/=]{16,})", "疑似硬編碼 Bearer Token"),
     (r"(?<![a-zA-Z0-9])sk-[a-zA-Z0-9_\-]{20,}", "OpenAI / 服務金鑰 (sk-...)"),
     (r"ghp_[a-zA-Z0-9]{36,}", "GitHub Personal Access Token"),
     (r"AIza[0-9A-Za-z-_]{35}", "Google API Key"),
@@ -67,7 +70,7 @@ SECRET_PATTERNS = [
 ]
 
 _PLACEHOLDER_SECRET_RE = re.compile(
-    r"(?<![a-zA-Z0-9])(?:your|example|changeme|change[-_]?me|placeholder|replace|dummy|fake|sample|redacted|insert)(?![a-zA-Z0-9])|xxxx|0{8,}|\*{3,}|<[^>]*>|\$\{|\{\{|%\(|_here\b|-here\b",
+    r"(?<![a-zA-Z0-9])(?:your|example|changeme|change[-_]?me|placeholder|replace|dummy|fake|mock|sample|redacted|insert)(?![a-zA-Z0-9])|xxxx|0{8,}|\*{3,}|<[^>]*>|\$\{|\{\{|%\(|_here\b|-here\b",
     re.IGNORECASE,
 )
 
@@ -106,9 +109,12 @@ def check_regex_secrets(text: str) -> List[str]:
         return []
     found = []
     for idx, (pattern, desc) in enumerate(SECRET_PATTERNS):
-        for match in re.finditer(pattern, scan_text, re.IGNORECASE):
-            if idx == 0:
-                if not _is_low_signal_secret(match.group(1)):
+        for match in re.finditer(pattern, scan_text, re.IGNORECASE | re.MULTILINE):
+            if idx in (0, 1, 2):
+                val = match.group(1)
+                if idx == 1 and re.fullmatch(r"[a-z_]+", val):
+                    continue
+                if not _is_low_signal_secret(val):
                     found.append(desc)
                     break
             else:
@@ -326,7 +332,7 @@ def check_gate_yaml(changed_files: List[str], repo_root: Optional[Path] = None) 
     # 過濾屬於 autoMergeAllowlist 的文檔/標記檔案 (不計入代碼變更檔案上限)
     code_files = []
     for f, norm_f in zip(changed_files, norm_paths):
-        if norm_f == ".." or norm_f.startswith("../") or norm_f.startswith("/") or re.match(r"^[A-Za-z]:", norm_f):
+        if is_traversal_path(norm_f):
             violations.append(f"禁止越界路徑穿越: {f}")
             code_files.append(f)
             continue
@@ -629,8 +635,9 @@ def _ramp(v: float, low: float, high: float) -> float:
     return _relu(v - low) - _relu(v - high)
 
 
-def _handwired_weights_path() -> Optional[Path]:
-    for base in (Path.cwd(), REPO_ROOT):
+def _handwired_weights_path(base_dir: Optional[Path] = None) -> Optional[Path]:
+    bases = [b for b in (base_dir, Path.cwd(), REPO_ROOT) if b is not None]
+    for base in bases:
         for sub in (".agent", ".agents"):
             p = base / sub / "handwired_weights.json"
             if p.is_file():
@@ -638,8 +645,8 @@ def _handwired_weights_path() -> Optional[Path]:
     return None
 
 
-def _load_handwired_weights() -> Dict[str, Any]:
-    p = _handwired_weights_path()
+def _load_handwired_weights(base_dir: Optional[Path] = None) -> Dict[str, Any]:
+    p = _handwired_weights_path(base_dir=base_dir)
     if p:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
@@ -742,6 +749,7 @@ def tune_handwired_weights(
     target_seam: float,
     target_bloat: float,
     lr: float = 0.08,
+    base_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
     Handwired 'Learned Gallery' Weight Unfreezing:
@@ -749,7 +757,7 @@ def tune_handwired_weights(
     from human feedback without PyTorch/TensorFlow, persisting to .agent/handwired_weights.json.
     """
     x = _extract_handwired_features(state_text)
-    w = _load_handwired_weights()
+    w = _load_handwired_weights(base_dir=base_dir)
 
     z_seam = sum(wi * xi for wi, xi in zip(w["w_seam"], x)) + w["b_seam"]
     pred_seam = min(0.99, _relu(z_seam))
@@ -766,7 +774,7 @@ def tune_handwired_weights(
     w["w_bloat"] = [round(wi - lr * grad_bloat * xi, 6) for wi, xi in zip(w["w_bloat"], x)]
     w["b_bloat"] = round(w["b_bloat"] - lr * grad_bloat * 0.25, 6)
 
-    target_dir = Path.cwd() / ".agent"
+    target_dir = (base_dir or Path.cwd()) / ".agent"
     target_dir.mkdir(parents=True, exist_ok=True)
     out_file = target_dir / "handwired_weights.json"
     out_file.write_text(json.dumps(w, indent=2), encoding="utf-8")
@@ -1066,14 +1074,14 @@ def _get_cached_git_meta(ttl: float = 2.0) -> Tuple[bool, str]:
     if cached and (now - cached[0]) < ttl:
         return cached[1], cached[2]
     try:
-        res = subprocess.run(["git", "rev-parse", "--is-inside-work-tree", "--short=7", "HEAD"], capture_output=True, text=True)
+        res = subprocess.run(["git", "rev-parse", "--is-inside-work-tree", "--short=7", "HEAD"], capture_output=True, text=True, timeout=10)
         if res.returncode == 0:
             lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
             is_repo = len(lines) >= 1 and lines[0] == "true"
             head_short = lines[1] if len(lines) >= 2 else "NO-GIT"
             _GIT_META_CACHE[cwd_key] = (now, is_repo, head_short)
             return is_repo, head_short
-        res_repo = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True)
+        res_repo = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True, timeout=10)
         is_repo = res_repo.returncode == 0
     except Exception:
         is_repo = False
@@ -1113,7 +1121,7 @@ def is_git_repo() -> bool:
     return _get_cached_git_meta()[0]
 
 
-def _capture_rollback_incident(diff: str, changed_files: List[str], reflexion: str = "") -> Optional[Path]:
+def _capture_rollback_incident(diff: str, changed_files: List[str], reflexion: str = "", base_dir: Optional[Path] = None) -> Optional[Path]:
     """將觸發兩振回滾之失敗 Diff 沉澱至 .agent/eval_incidents.jsonl 並微調 ReLU 權重 (Anthropic Incident-to-Eval)
     同步將 Reflexion 口語反思閉環紀錄至 .agent/SNAPSHOT.jsonl (INV_VERIFY_06)
     """
@@ -1121,8 +1129,9 @@ def _capture_rollback_incident(diff: str, changed_files: List[str], reflexion: s
         return None
     x = _extract_handwired_features(diff)
     if sum(x[:4]) > 0:
-        tune_handwired_weights(diff, 0.9 if x[0] > 0 else 0.0, 4.5 if sum(x[1:4]) > 0 else 2.0, lr=0.05)
-    target_dir = Path.cwd() / ".agent"
+        tune_handwired_weights(diff, 0.9 if x[0] > 0 else 0.0, 4.5 if sum(x[1:4]) > 0 else 2.0, lr=0.05, base_dir=base_dir)
+    root_dir = base_dir or Path.cwd()
+    target_dir = root_dir / ".agent"
     target_dir.mkdir(parents=True, exist_ok=True)
     inc_file = target_dir / "eval_incidents.jsonl"
     record = {
@@ -1139,7 +1148,7 @@ def _capture_rollback_incident(diff: str, changed_files: List[str], reflexion: s
     snap_record = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "type": "failure_reflection",
-        "project": Path.cwd().name or "root",
+        "project": root_dir.name or "root",
         "summary": f"兩振熔斷回滾: {reflexion}" if reflexion else "兩振熔斷物理回滾",
         "tags": ["circuit_breaker", "reflexion"],
         "files": changed_files,
@@ -1177,10 +1186,34 @@ def execute_rollback(reflexion: str = "") -> int:
     print(f"\n{YELLOW}{BOLD}⚡ 正在觸發兩振硬熔斷物理回滾 (INV_VERIFY_05)...{RESET}")
     start = time.perf_counter()
     try:
-        diff, changed = get_git_info()
-        subprocess.run(["git", "restore", "."], check=True, capture_output=True)
-        subprocess.run(["git", "clean", "-fd", "-e", ".agent", "-e", ".agents"], check=True, capture_output=True)
-        _capture_rollback_incident(diff, changed, reflexion=reflexion)
+        repo_top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        ).stdout.strip()
+        try:
+            diff, changed = get_git_info()
+        except RuntimeError:
+            diff, changed = "", []
+        subprocess.run(
+            ["git", "restore", "--source=HEAD", "--staged", "--worktree", "--", "."],
+            cwd=repo_top,
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        subprocess.run(
+            ["git", "clean", "-fd", "-e", ".agent", "-e", ".agents"],
+            cwd=repo_top,
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        _capture_rollback_incident(diff, changed, reflexion=reflexion, base_dir=Path(repo_top))
         elapsed_ms = (time.perf_counter() - start) * 1000
         print(f"{GREEN}✅ [秒級硬熔斷成功] 工作區已乾淨復原至安全 Commit 基準點！耗時: {elapsed_ms:.1f} ms{RESET}")
         print(f"{CYAN}💡 上下文毒化已阻斷，失敗特徵已沉澱至 .agent/eval_incidents.jsonl。{RESET}\n")
@@ -1198,7 +1231,11 @@ def check_git_status() -> int:
         print(f"👉 請立即執行：git init && git add -A && git commit -m 'feat: baseline'{RESET}\n")
         return 1
 
-    diff, changed = get_git_info()
+    try:
+        diff, changed = get_git_info()
+    except RuntimeError as e:
+        print(f"{RED}❌ Git 狀態檢查失敗 (Fail-Closed): {e}{RESET}")
+        return 1
     print(f"\n{GREEN}✅ [INV_SAFE_04 合規] Git 時光機正常運作。{RESET}")
     if changed:
         print(f"{YELLOW}ℹ️  當前工作區有 {len(changed)} 個未提交變更檔案。{RESET}")
@@ -1212,21 +1249,33 @@ def get_git_info() -> Tuple[str, List[str]]:
     if not is_git_repo():
         return "", []
     try:
-        # 1. 抓取已追蹤變更檔案名稱 (diff against HEAD, 排除子模組/目錄)
-        name_bytes = subprocess.check_output(["git", "diff", "--name-only", "--ignore-submodules", "HEAD"], stderr=subprocess.DEVNULL)
+        # 1. 抓取已追蹤變更檔案名稱 (diff against HEAD, 禁用 quotepath 避開 CJK 漏掃)
+        try:
+            name_bytes = subprocess.check_output(
+                ["git", "-c", "core.quotepath=false", "diff", "--name-only", "--ignore-submodules", "HEAD"],
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+        except subprocess.CalledProcessError:
+            name_bytes = subprocess.check_output(
+                ["git", "-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--ignore-submodules"],
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
         changed_files = [
-            f.strip() for f in name_bytes.decode("utf-8", errors="replace").splitlines()
-            if f.strip() and not Path(f.strip()).is_dir()
+            f.strip().strip('"') for f in name_bytes.decode("utf-8", errors="replace").splitlines()
+            if f.strip() and not Path(f.strip().strip('"')).is_dir()
         ]
 
-        # 2. 抓取未追蹤檔案清單 (Untracked files, 排除目錄)
+        # 2. 抓取未追蹤檔案清單 (Untracked files, 禁用 quotepath)
         untracked_bytes = subprocess.check_output(
-            ["git", "ls-files", "--others", "--exclude-standard"],
-            stderr=subprocess.DEVNULL
+            ["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
+            stderr=subprocess.DEVNULL,
+            timeout=10,
         )
         untracked_files = [
-            f.strip() for f in untracked_bytes.decode("utf-8", errors="replace").splitlines()
-            if f.strip() and not Path(f.strip()).is_dir()
+            f.strip().strip('"') for f in untracked_bytes.decode("utf-8", errors="replace").splitlines()
+            if f.strip() and not Path(f.strip().strip('"')).is_dir()
         ]
         for uf in untracked_files:
             if uf not in changed_files:
@@ -1234,11 +1283,25 @@ def get_git_info() -> Tuple[str, List[str]]:
 
         # 3. 抓取 diff 內容 (優先 HEAD 涵蓋已暫存+未暫存，無 HEAD 或為空再 fallback 至 --cached)
         try:
-            diff = subprocess.check_output(["git", "diff", "HEAD"], text=True, errors="replace", stderr=subprocess.DEVNULL)
+            diff = subprocess.check_output(
+                ["git", "-c", "core.quotepath=false", "diff", "HEAD"],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
         except subprocess.CalledProcessError:
             diff = ""
         if not diff.strip():
-            diff = subprocess.check_output(["git", "diff", "--cached"], text=True, errors="replace", stderr=subprocess.DEVNULL)
+            diff = subprocess.check_output(
+                ["git", "-c", "core.quotepath=false", "diff", "--cached"],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
 
         # 4. 將未追蹤新檔案轉為偽 unified diff 附加於尾端，防混合變更漏檢 (Floor Guard / Overlay / Decision)
         if untracked_files:
@@ -1267,8 +1330,8 @@ def get_git_info() -> Tuple[str, List[str]]:
                 diff = (diff.rstrip("\n") + "\n" if diff.strip() else "") + "\n".join(extra_blocks) + "\n"
 
         return diff, changed_files
-    except Exception:
-        return "", []
+    except Exception as e:
+        raise RuntimeError(f"Git 狀態讀取失敗 (Fail-Closed): {e}") from e
 
 
 if __name__ == "__main__":
@@ -1318,7 +1381,12 @@ if __name__ == "__main__":
         content = sys.stdin.read()
         label = "Stdin Stream"
     else:
-        content, changed_files = get_git_info()
+        try:
+            content, changed_files = get_git_info()
+        except RuntimeError as e:
+            print(f"{RED}🛑 [INV_SAFE_04] Fail-Closed 阻斷: {e}{RESET}")
+            print(f"🧾 [GUARD-RECEIPT] HEAD={get_git_head_short()} | Dirty=? | Gate=BLOCK | Latency=0.0ms\n")
+            sys.exit(1)
         label = f"Git Diff (Auto, {len(changed_files)} files)"
         require_git = True
 

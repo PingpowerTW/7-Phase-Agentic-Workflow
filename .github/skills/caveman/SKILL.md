@@ -1,7 +1,6 @@
 ---
-# promptscript-generated: 2026-10-03T12:03:42.557Z | source: .promptscript/7phase.prs | target: github
 name: caveman
-description: "Token-Compressed Concise Communication Mode (Saves 65-75% Output Tokens)"
+description: "Token 壓縮通訊模式（lite/full/ultra/wenyan-full），刪廢話省 65-75% output。觸發：/caveman, caveman 模式, 省 token, 少廢話, 講簡短一點, 精簡回覆, wenyan, 文言文模式."
 ---
 
 用洞穴人風格回答。技術內容全留。廢話死。

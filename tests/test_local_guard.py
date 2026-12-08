@@ -715,6 +715,87 @@ denylist:
         self.assertTrue(len(check_regex_secrets('sk-' + 'proj-9xK2mP4qL8vR7wN5bT1cReplace8e')) > 0)
         self.assertTrue(len(check_regex_secrets('api_key = "' + 'a8B9c0D1yOuR2e3F4g5H"')) > 0)
 
+    def test_secret_base64_and_unquoted_yaml_caught(self):
+        """驗證 Base64 金鑰 (+/=) 與無引號 YAML/env 金鑰不可繞過，且不誤殺程式碼識別字與 URL"""
+        self.assertTrue(len(check_regex_secrets('api_key = "' + 'Ab3/9xK+Lm2pQr8sT4uV==' + '"')) > 0)
+        self.assertTrue(len(check_regex_secrets('api_key: ' + 'AbCdEf9876543210GhIjKl')) > 0)
+        self.assertEqual(check_regex_secrets('token = self.config.auth_token_value'), [])
+        self.assertEqual(check_regex_secrets('api_key = some_snake_case_identifier'), [])
+        self.assertEqual(check_regex_secrets('api_key: your_local_dev_key_123456'), [])
+        self.assertEqual(check_regex_secrets('auth: https://accounts.google.com/o/oauth2/token'), [])
+        self.assertTrue(len(check_regex_secrets('bearer = "' + 'Ab3/9xK+Lm2pQr8sT4uV==' + '"')) > 0)
+        self.assertTrue(len(check_regex_secrets('bearer: ' + 'AbCdEf9876543210GhIjKl')) > 0)
+        self.assertTrue(len(check_regex_secrets('Authorization: Bearer ' + 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9')) > 0)
+        self.assertEqual(check_regex_secrets('Authorization: Bearer your_example_token_here'), [])
+
+    def test_cjk_untracked_file_scanned_and_git_error_fail_closed(self):
+        """驗證含中文字元未追蹤檔不被 Git 八進位跳脫漏掃，且 Git 失敗時 Fail-Closed"""
+        import os
+        import subprocess
+        from unittest.mock import patch
+        from local_guard import get_git_info
+
+        subprocess.run(["git", "init"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Tester"], cwd=self.test_dir, check=True, capture_output=True)
+        base_f = self.test_dir / "base.py"
+        base_f.write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "base.py"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "baseline"], cwd=self.test_dir, check=True, capture_output=True)
+
+        cjk_file = self.test_dir / "敏感設定_測試.py"
+        cjk_file.write_text('API_KEY = "' + 'Ab3/9xK+Lm2pQr8sT4uV==' + '"\n', encoding="utf-8")
+
+        orig_cwd = Path.cwd()
+        try:
+            os.chdir(self.test_dir)
+            diff, changed = get_git_info()
+            self.assertIn("敏感設定_測試.py", changed)
+            self.assertTrue(len(check_regex_secrets(diff)) > 0)
+
+            with patch("subprocess.check_output", side_effect=subprocess.TimeoutExpired(["git"], 10)):
+                with self.assertRaises(RuntimeError):
+                    get_git_info()
+        finally:
+            os.chdir(orig_cwd)
+
+    def test_rollback_resets_staged_changes_and_works_from_subdir(self):
+        """驗證 --rollback 可自子目錄連同已 git add 暫存區一併回滾至 HEAD"""
+        import os
+        import subprocess
+        from local_guard import execute_rollback
+
+        subprocess.run(["git", "init"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Tester"], cwd=self.test_dir, check=True, capture_output=True)
+        prod_file = self.test_dir / "service.py"
+        prod_file.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        sub_dir = self.test_dir / "sub"
+        sub_dir.mkdir()
+        (sub_dir / "helper.py").write_text("y = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.test_dir, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "baseline"], cwd=self.test_dir, check=True, capture_output=True)
+
+        prod_file.write_text("def add(a, b):\n    return a + b\ndef set_mock_for_test(x):\n    return x\n", encoding="utf-8")
+        subprocess.run(["git", "add", "service.py"], cwd=self.test_dir, check=True, capture_output=True)
+
+        orig_cwd = Path.cwd()
+        try:
+            os.chdir(sub_dir)
+            self.assertEqual(execute_rollback(), 0)
+        finally:
+            os.chdir(orig_cwd)
+
+        self.assertNotIn("set_mock_for_test", prod_file.read_text(encoding="utf-8"))
+        staged = subprocess.check_output(
+            ["git", "diff", "--cached", "--name-only"],
+            cwd=self.test_dir,
+            text=True,
+        ).strip()
+        self.assertEqual(staged, "")
+        self.assertTrue((self.test_dir / ".agent" / "eval_incidents.jsonl").is_file())
+        self.assertFalse((sub_dir / ".agent").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

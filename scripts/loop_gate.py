@@ -228,9 +228,19 @@ def load_anchored_gate_yaml(gate_path: Path, repo_root: Optional[Path] = None) -
     return parse_gate_yaml(gate_path)
 
 
+def is_traversal_path(norm_path: str) -> bool:
+    """Return True if a normalized path escapes the repository root."""
+    return (
+        norm_path == ".."
+        or norm_path.startswith("../")
+        or norm_path.startswith("/")
+        or bool(re.match(r"^[A-Za-z]:", norm_path))
+    )
+
+
 def evaluate_path_policy(norm_path: str, denylist: List[str]) -> Optional[Tuple[str, str]]:
     """Evaluate a normalized path against traversal, governance policy tamper, and denylist rules."""
-    if norm_path == ".." or norm_path.startswith("../") or norm_path.startswith("/") or re.match(r"^[A-Za-z]:", norm_path):
+    if is_traversal_path(norm_path):
         return ("traversal", norm_path)
     if norm_path.rsplit("/", 1)[-1].lower() in GOVERNANCE_POLICY_FILES:
         return ("policy", norm_path)
@@ -290,7 +300,7 @@ class LoopGateEnforcer:
 
         for path in changed_paths:
             norm_p = normalize_path(path)
-            if norm_p == ".." or norm_p.startswith("../") or norm_p.startswith("/") or re.match(r"^[A-Za-z]:", norm_p):
+            if is_traversal_path(norm_p):
                 return False
             matched = any(match_glob(pat, norm_p) for pat in self.allowlist)
             if not matched:

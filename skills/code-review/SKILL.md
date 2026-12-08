@@ -11,10 +11,11 @@ description: "Phase 5 六維度程式碼審查（正確性/防禦性/OWASP 密�
 > **Incremental & Anti-Loop Gate**：二輪複審僅針對新提交之 Incremental Diff 驗證（最多 2 輪即強制收斂）；對已標註刻意捷徑（`shortcut:` 或 `ponytail:`）且未超出預期負載上限、或已附理由豁免（Wontfix）之項目，嚴禁重複報警。
 > **Zero-Checkout Bare Diff & Three-Question Blind Audit（吸收自 `agent-autoloop`）**：審查外部或不可信來源 PR 時，嚴禁 checkout 分支或執行 PR 內代碼/hooks/測試，僅從裸 Git 物件 (`git log --remerge-diff --no-ext-diff --no-textconv head --not main`) 抽取純文字快照並錨定 `main` 分支之審查規範。審查核心變更時強制回答盲審三問：**① 被改動的函式還有誰在呼叫？ ② 外部接合處是否有真實執行紀錄？ ③ 同類問題在別處是否還存在？**
 > **Cross-Group Numbering & Load Posture（吸收自 Ponytail 5 `#523`, `#1061`）**：報告開頭必須宣告「預期負載假設（單人工具 vs 多人高併發）」，且所有發現跨嚴重度群組採用**全局連續編號 (`1., 2., 3.`)**，方便開發者直接下令「修 2 和 4」。
+> **Review Depth Tiers & `Pre-existing` Isolation（吸收自 Claude Ship Code Review）**：依風險自動選深度——`Quick`（文件/設定/≤30 行局部修補：僅查密鑰、契約破壞與 Ponytail）、`Standard`（一般功能/修復：完整六維度）、`Deep`（`auth`/`billing`/`migrations`/核心腳本/跨模組重構：強制盲審三問 + 全呼叫端追蹤 + 提出具體觸發反例才報 🔴）。與本次 Diff 無關的舊債一律標註 `[Pre-existing]` 並隔離至備註區，**嚴禁要求本 PR 搭便車順手修**（守住 `INV_SCOPE_03`）。
 
 ## 📚 深度參考庫 (`./references/` 按需讀取)
 - [`references/defensive-coding.md`](references/defensive-coding.md)：JS/TS/Python 空值、非同步與邊界修復範本
-- [`references/security-owasp.md`](references/security-owasp.md)：OWASP Top 10 與 ggshield 密鑰正則細節
+- [`references/security-owasp.md`](references/security-owasp.md)：OWASP Top 10、ggshield 密鑰正則與 Cloudflare AI/LLM/MCP 跨邊界威脅建模
 - [`references/architecture-checklist.md`](references/architecture-checklist.md)：認證、狀態同步、CRUD 與快取設計清單
 - [`references/shipped-artifact-audit.md`](references/shipped-artifact-audit.md)：發佈前產物稽核（bundle 密鑰、source map、SBOM、APK、部署偏移）
 
@@ -22,10 +23,11 @@ description: "Phase 5 六維度程式碼審查（正確性/防禦性/OWASP 密�
 
 ## 1. 資安與密鑰防護 (Security & Secret Scanner — CRITICAL)
 
-- [ ] **零硬編碼機密 (Secret Scan)**：嚴禁在源碼、測試或 Log 中出現 API Key (`AIza...`, `sk-...`, `ghp_...`)、JWT Secret、DB 連線字串或私鑰；敏感設定一律走環境變數且 `.env*` 已列入 `.gitignore`。
-- [ ] **認證與授權 (AuthN / AuthZ)**：受保護路由具備 Middleware；資料讀寫強制檢驗資源所有權與多租戶隔離（防範 BOLA / IDOR 越權）。
+- [ ] **零硬編碼機密 (Secret Scan)**：嚴禁在源碼、測試或 Log 中出現 API Key (`AIza...`, `sk-...`, `ghp_...`)、JWT Secret、DB 連線字串或私鑰；敏感設定一律走環境變數且 `.env*` 已列入 `.gitignore`（採 Shannon 熵值與 placeholder 降誤報，見 `references/security-owasp.md`）。
+- [ ] **認證與授權 (AuthN / AuthZ)**：受保護路由具備 Middleware；資料讀寫強制檢驗資源所有權與多租戶隔離（防範 BOLA / IDOR 越權）；涵蓋 **Stripe/金流 Webhook 簽章驗證**、**Supabase Edge Function 不可盲信 `verify_jwt`**（`anon` key 可繞過）及 **CORS `*` + `credentials: true` 禁令**（詳見 `references/security-owasp.md`）。
 - [ ] **注入與跨站防護**：100% 參數化查詢（禁字串拼接 SQL/NoSQL）；使用者輸入長度與型別經 Schema (Zod/Pydantic/FormRequest) 嚴格驗證；輸出具備 XSS 轉義與 CSRF 保護。
 - [ ] **命令行與路徑安全**：禁止將未淨化輸入傳入 `shell=True` / `exec`（防 CWE-78）；檔案路徑防範 `../` 目錄遍歷。
+- [ ] **AI / Agent / MCP 信任邊界（Cloudflare Boundary-First）**：外部檢索內容（RAG/網頁/Issue）與模型輸出視為不可信輸入；工具呼叫須驗證「使用者意圖綁定 (Action-Binding)」防範 Confused Deputy；持久記憶防投毒；資安通報必附 Attacker ➔ Boundary ➔ Sink ➔ Impact 完整源碼證據鏈（純提示詞話術不構成邊界防護）。
 
 ## 2. 防禦性編程與正確性 (Defensive Coding & Correctness — HIGH)
 
@@ -65,7 +67,7 @@ description: "Phase 5 六維度程式碼審查（正確性/防禦性/OWASP 密�
 
 ### 摘要與負載假設
 - **審查檔案**：[檔案列表]
-- **預期負載假設**：[單人本地工具 / 多租戶高併發服務]
+- **審查深度 / 負載假設**：`[Quick / Standard / Deep]` | `[單人本地工具 / 多租戶高併發服務]`
 - **發現統計**：🔴 嚴重 (Must Fix) X | 🟡 警告 (Should Fix) X | ✂️ Ponytail 可精簡 -N 行
 
 ### 🔴 嚴重問題（資安漏洞 / 崩潰風險 / 契約破壞）
@@ -76,6 +78,9 @@ description: "Phase 5 六維度程式碼審查（正確性/防禦性/OWASP 密�
 
 ### ✂️ Ponytail 5 精簡清單（過度工程獵殺，延續全局編號）
 3. `[檔案:行號]`: `<delete|reuse|stdlib|native|yagni|merge|split|shrink>` 欲砍除內容 ➔ 替換方案（預計淨減 `-N` 行）
+
+### 📌 Pre-existing（既有問題，本 PR 禁搭便車）
+- `[檔案:行號]` `[Pre-existing]` 既有舊債摘要（僅供後續獨立任務追蹤）
 
 ### ❓ Unknowns（未證實、需人工確認）
 - 推測內容 ➔ 驗證方式

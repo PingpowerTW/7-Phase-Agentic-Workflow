@@ -1,7 +1,6 @@
 ---
-# promptscript-generated: 2026-10-03T12:03:42.557Z | source: .promptscript/7phase.prs | target: cursor
 name: dros-gateway
-description: "Deterministic Runtime AST Fuse (<1μs), Docker Governance & W3C did:key Guard"
+description: "DROS VajraClaw 執行期安全與 Docker 治理網關（AST 硬熔斷、did:key、Merkle 審計鏈）。觸發：/dros, dros-gateway, 執行期安全, 安全網關, vajraclaw, runtime guard, did:key."
 ---
 
 # ⚡ DROS VajraClaw — 確定性執行期安全與治理網關

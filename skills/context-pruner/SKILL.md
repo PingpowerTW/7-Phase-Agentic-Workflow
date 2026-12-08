@@ -12,7 +12,11 @@ description: "長任務上下文清理、SelfCompact 壓縮與 8 刻面熱蒸餾
 
 ## 1. 觸發時機與 SelfCompact 第一性原理門禁 (`C1-C2-C3-N1`)
 
-當對話超過 10~15 輪、完成密集除錯、或從 Phase 3 (Design) 切換至 Phase 4 (Implementation) 時觸發。
+- **觸發水位與反上下文焦慮 (Anti-Context-Anxiety, arXiv:2611.34147)**：於上下文達 **75%–85% 視窗水位**、密集除錯結案、或 **Phase 切換邊界**時觸發；低佔比（`< 50%`）時保持完整脈絡，避免過早壓縮遺失細節。
+- **整批換窗與外層兜底**：商用 API 無 Suffix KV-Cache Reuse，改採高水位一次性膠囊化＋開 New Session（避免頻繁中段剪輯打爆後方快取）；針對極少主動壓縮的模型（如 Opus 系），由狀態列水位或使用者主動 `/compact` 兜底。
+- **60s Cache TTL 與切模紅線**：單次回合間隔 `>60s` 會使 Prompt Cache Miss 率從 `1.4%` 飆至 `15.9%–93.8%`；長耗時套件／全量整合測試應延至階段末執行，並避免在長會話中途**手動**切換 Model、Effort 或 Plan Mode 觸發快取重置（原生 Orchestrator 自動交棒除外）。
+- **分級多模態衛生（`150k` 閾值）**：`<150k` tokens 允許主會話直接讀取 1–2 張關鍵 UI 截圖或設計稿，精修完成轉入長編碼前建議 `/compact`（含圖片時不受上述 `< 50%` 免壓縮限制）；`>150k` tokens 或批次截圖／QA／OCR 稽核嚴禁直接塞入主會話（易引發 2× zero-cache miss 與 3–7× TTFT 懸崖），一律委派子代理檢視並僅回傳結構化純文字結論。
+
 **執行壓縮前，必須先通過以下四項第一性原理探針（任一不符則禁止壓縮）**：
 
 - **(C1) Closed-Unit（步驟已閉環）**：當前子任務或除錯已得出明確結論，非處於推導半途。
@@ -29,7 +33,7 @@ description: "長任務上下文清理、SelfCompact 壓縮與 8 刻面熱蒸餾
 2. ❌ 已解決問題的冗長 Stacktrace 與除錯過程 Log
 3. ❌ 重複印出的完整程式碼塊
 4. ❌ 已完成且後續無需參考的中間探索步驟
-5. ❌ CLI 原始長輸出（搜檔排除 `node_modules/.git/dist/build`；讀取大檔強制指定 `StartLine/EndLine`）
+5. ❌ CLI 原始長輸出（搜檔排除 `node_modules/.git/dist/build`；讀取大檔強制指定 `StartLine/EndLine`；批次腳本超 `~8.8 KB` 輸出採 Head-Tail 折疊保留頭段根因與尾段摘要，完整原文落 `scratch/` 並回傳路徑，避免觸發系統 `output.txt` 截斷多耗一回合）
 6. ❌ 已被新決策覆蓋的舊參數
 7. ❌ 客套話與過渡性鋪陳（搭配 `/caveman`）
 
@@ -51,7 +55,8 @@ description: "長任務上下文清理、SelfCompact 壓縮與 8 刻面熱蒸餾
 
 #### 🔍 遺失審計報告 (Loss Report)
 - **已剪除噪訊**：[列出本次丟棄的試錯方案、過期 Log 與無關探索]
+- **可逆歸檔標籤 (Archive Tag)**：[填入 `auto-snapshot` 歸檔 tag（如 `prune-<topic>`）；後續缺細節時執行 `auto-snapshot recover --query <tag>` 精準召回原文，不憑印象腦補]
 - **完整性確認**：[確認無關鍵約束或未存檔變更被誤刪]
 ```
 
-> **聯動存檔**：輸出膠囊後，同步執行 `auto-snapshot capture handoff` 並更新 `STATE.md`，即可安全開啟全新對話（New Chat），以 10% 的 Token 成本無縫接續開發。
+> **聯動存檔**：輸出膠囊後，同步執行 `auto-snapshot capture handoff ... --tags prune-<topic>` 並更新 `STATE.md`，即可安全開啟全新對話（New Chat），以 10% 的 Token 成本無縫接續開發。

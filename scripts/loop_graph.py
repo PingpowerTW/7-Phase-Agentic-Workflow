@@ -1957,7 +1957,12 @@ def main():
     if args.diff_impact:
         try:
             diff_text = subprocess.check_output(
-                ["git", "diff", "HEAD"], cwd=str(root_dir), text=True, encoding="utf-8", errors="replace"
+                ["git", "-c", "core.quotepath=false", "diff", "HEAD"],
+                cwd=str(root_dir),
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
             )
         except Exception:
             diff_text = ""

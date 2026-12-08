@@ -174,3 +174,42 @@ echo ".env" >> .gitignore
    - 跑 /verify 確認修復沒壞其他東西
    - 記錄到 QA_RECORD.md
 ```
+
+---
+
+## AI / LLM / Agent 與 MCP 專屬資安審查 (吸收自 `cloudflare/security-audit-skill` `AI-AND-LLM.md`)
+
+> 當系統讓語言模型參與受信任決策（RAG、持久記憶、Tool Calling、MCP Server/Client、Prompt 組裝與輸出渲染）時，核心追蹤資料流為：**不可信內容 → 模型/記憶 → 權限、工具呼叫或下游 Sink**。
+
+### 跨邊界五元組證據契約 (Boundary-First Finding Contract)
+- **Guardrail Prompt 不是資安邊界**：僅算決定論程式檢查、資源級授權驗證、隔離與最小權限憑證。
+- **Confirmed Finding 必要條件**：必須精準點名 **Attacker ➔ Affected Principal / Resource ➔ Crossed Trust Boundary ➔ Deterministic Code Sink ➔ Observable Impact**。僅有誘導話術（Prompt Injection 文字本身）但未跨越信任邊界、或合法使用者直呼自己原本權限者，不得列為確認漏洞。
+
+### 五大 Agentic 攻擊面檢查表
+
+1. **Action-Binding vs. Authorization 分離（Confused Deputy）**
+   - 授權檢查通過不代表動作合法：若攻擊者透過 RAG 文件、Issue 內容、網頁或工具回傳誘導代理在受害者合法權限下執行其未明確請求的操作，即屬 **Action-Binding 失敗**。
+   - **防線**：強制將動作與正規化參數綁定至使用者明確同意的意圖；以最後組裝且經正規化的物件執行最終寫入。
+2. **持久記憶與跨租戶上下文投毒 (Memory Poisoning & Context Bleed)**
+   - 確認持久記憶（`SNAPSHOT.jsonl`、向量庫、摘要寫入）的寫入權限、來源標記（Provenance）與租戶/會話隔離鍵（Tenant/ACL Key），防止低信任觀測文字被摘要寫入長期記憶並於後續高權限會話升格為系統指令。
+3. **Tool-Argument Sink Injection（結構化輸出不等於安全）**
+   - LLM JSON Schema 僅保證欄位「形狀」，不保證安全；Handler 執行 SQL、Shell、路徑讀寫或外部 Fetch 前，仍須執行決定論邊界校驗（防目錄遍歷、SSRF 與命令注入）。
+4. **MCP Identity & Metadata Confusion**
+   - MCP Peer 回傳的 `tool description`、`schema` 或 `prompt` 僅作模型提示，嚴禁當作授權策略；透過已驗證連線、請求 ID 與唯一工具命名空間綁定呼叫，防止同名工具劫持或 Schema Coercion 繞過。
+5. **Unbounded Delegated Loops（非受限代理迴圈）**
+   - 禁止單一請求無限派生子代理、外部付費 API 或批次寫入；強制設置單請求迭代上限、子代理併發/深度上限（如 `MAX_CONCURRENT_SUBAGENTS = 3`）與失敗熔斷器。
+
+---
+
+## 全端實戰安全盲區與低誤報掃描 (吸收自 `floorplan/health.mjs`)
+
+1. **密鑰掃描 Precision-over-Recall 原則**：
+   - 通用密鑰字面值採 **Shannon 熵值（`>= 2.6` bits/char）+ 多語/樣板佔位符過濾**（如 `your`, `placeholder`, `changeme`, `${...}`, `<...>`, `00000000`），降低教學或 `.example` 檔案誤報；測試/範例檔降級提示，但真實前綴金鑰（`sk-`, `ghp_`, `AIza`, `AKIA`）仍嚴格阻斷。
+2. **Supabase Edge Functions `verify_jwt` 盲區**：
+   - **不可僅依賴 `verify_jwt: true` 當作認證邊界**：前端公開發佈的 `anon` key 本身即為合法 JWT，可直接通過 `verify_jwt` 閘門！
+   - **防線**：Edge Function 內必須主動呼叫 `supabase.auth.getUser(token)` 驗證登入身分，並檢查資源所有權／RLS。
+3. **金流 Webhook 強制簽章驗證**：
+   - Stripe 等金流 Webhook 端點**嚴禁直接 `JSON.parse(req.body)` 處理業務邏輯**，必須使用 `stripe.webhooks.constructEvent(rawBody, sig, webhookSecret)` 或等價 HMAC 時序安全比對（`timingSafeEqual`）。
+4. **未鑑權寫入端點與危險 CORS 組合**：
+   - 所有狀態變更端點（`POST`/`PUT`/`PATCH`/`DELETE`，除登入/註冊/公開表單/Webhook 驗簽路由外）須具明確 Auth Middleware。
+   - **危險 CORS**：嚴禁同時設定 `Access-Control-Allow-Origin: *`（或反射任意 `req.headers.origin`）搭配 `Access-Control-Allow-Credentials: true`。

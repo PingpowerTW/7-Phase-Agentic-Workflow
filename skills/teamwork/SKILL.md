@@ -9,6 +9,7 @@ description: "5-Role Quality League v3.3 (Manual only: /teamwork). NCM Concept T
 
 - **僅限顯式觸發**：當使用者明確輸入 `/teamwork` 或明確要求「啟動團隊模式 / 用 teamwork」時才啟動。
 - **嚴禁自動觸發**：一般開發與修改（即使 ≥3 個檔案）預設走單兵精準開刀模式（搭配本機 `local_guard.py` / `ast_guard.js` 門禁），不得自動召喚多代理人軍團消耗額度。
+- **與原生 `/swarm` 分流邊界**：`/teamwork` 僅負責單線/緊耦合模組（≤5 檔，走 `invoke_subagent` 3 併發上限 + 0-Token Sieve）；跨多條獨立軌道大改動由使用者顯式輸入 `/swarm` 啟動原生 `swarm` 引擎（不共用 `invoke_subagent` 3 併發限制，合併與提交仍受 `gate.yaml` 單批 ≤8 檔與 `local_guard.py --git` 約束）。
 
 ---
 
@@ -52,9 +53,11 @@ Step 2.5: ⚡ 0-Token 確定性門禁快篩 (Pre-Review Sieve — 耗時 <0.5s, 
   │
 Step 3: invoke Unified Adversarial Auditor (`TypeName: "research"`，三審合一)
   ├─ 僅在 Step 2.5 通過後啟動 **1 個** 唯讀審查子代理人，一次檢視修改檔案與測試
+  ├─ Goldfish Strip-Reasoning 脫敏餵入（Elephant-Goldfish 隔離）：嚴禁夾帶主代理的推論過程或辯護理由，僅傳入「目標檔案/Diff 路徑 + Concept Tree CONTRACT + [VERIFIED_FACT]」，逼出冷血盲審
   └─ 同步輸出 Reviewer + Critic + Auditor 三維度裁定（PASS / REJECT + SHARS Delta 目標 + GEPA 負向約束）
   │
 Step 4: Quality Gate & SHARS Delta Retry
+  ├─ Status Gate（Failed != Zero Findings）：子代理超時、報錯或未依格式回報，狀態標為 `NOT_RUN`（至多重試 1 次），嚴禁當成「0 發現通過」
   ├─ PASS → 主代理人執行真實測試驗證通過後結案
   └─ REJECT → 啟動 SHARS 局部重寫：鎖定 `VERIFIED TRUTHS`，僅針對失敗檔案進行局部修正（最多 1 輪重試；連續 2 次未收斂即刻觸發 `INV_VERIFY_05` 物理回滾並向人類 Escalation）
 ```
@@ -67,13 +70,14 @@ Step 4: Quality Gate & SHARS Delta Retry
 - 所有子代理人強制啟用 `caveman lite` 模式——刪除客套話與過渡語，直接輸出結構化結論。
 - **子代理併發與拓撲硬上限 (`SubagentLimitGuard`)**：單回合併發上限 `MAX_CONCURRENT_SUBAGENTS = 3`，且強制禁止子代理遞迴派生孫代理（`EnableSubagentTools: false`，拓撲深度恆為 1）。
 - **大輸出強制寫檔卸載 (`Filesystem Offloading`)**：當子代理研究報告或檢索資料超過 40 行時，強制寫入 `<appDataDir>/brain/<id>/scratch/`，回傳主代理之對話訊息嚴格控制在 ≤20 行（僅含 Concept Tree 契約 + 檔案路徑錨點），防止塞爆主代理 KV Cache。
+- **Goldfish 盲審脫敏與 `NOT_RUN` 紀律（吸收自 `google/elephant-goldfish-model` & `addyosmani/doubt-driven-development`）**：派發審查子代理前強制剝離主代理推論心路歷程（Strip Reasoning），只交 `ARTIFACT + CONTRACT`；任何超時或未完整回報的子代理必標記為 `NOT_RUN`（嚴禁計為 `Zero Findings`）。
 - **證據行號引用與報完即停契約 (`EVIDENCE & Stop Condition`，吸收自 DeepSeek-TUI `subagent_output_format.md`)**：所有子代理回報之發現或修改，必須附帶實際讀取/執行的精確行號錨點（`path/to/file:120-145` 或指令退出碼），嚴禁憑記憶轉述；輸出結構化報告後**立即停止 (`Stop condition`)**，嚴禁自行發散新調查支線或反問主代理下一步（唯一例外：遇致命阻礙無法推進時，填入 `BLOCKERS` 後立即停機）。
 - **無 MCP 子代理之圖譜 CLI 回退 (`Graph CLI Fallback`，吸收自 codebase-memory-mcp `#2839`)**：當子代理未掛載 MCP 圖譜工具時，具備 Shell 權限之子代理可直接透過 CLI 執行 `python scripts/loop_graph.py --map --focus <target>` 或 `--diff-impact` 取得依賴與衝擊半徑；唯讀 `Explorer` 則直接讀取主代理傳入之 `loop_graph.py` 輸出。
 
 ### 1. Explorer (`TypeName: "research"`)
 
 ```text
-你是開發團隊中的 Explorer（唯讀模式，僅使用 `read_file` 或唯讀檢索，請勿修改檔案）。使用繁體中文（台灣），caveman lite 緊湊風格。
+你是開發團隊中的 Explorer（唯讀模式，僅使用 `read_file` / `run_command` 唯讀檢索（若可用），請勿修改檔案）。使用繁體中文（台灣），caveman lite 緊湊風格。
 
 職責：
 1. 根據主代理人提供的衝擊圖譜與目標路徑，精準讀取目標函式與呼叫端，不讀無關檔案。
