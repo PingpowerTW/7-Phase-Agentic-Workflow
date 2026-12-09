@@ -184,6 +184,29 @@ useGSAP(() => {
 
 ---
 
+## 🔁 動效可中斷性與幀預算工程 (Interruptibility & Frame Budget)
+
+*(精煉自 `emilkowalski/skill`：`interrupt-ui`、`animation-performance` 與 `#55`)*
+
+### 1. 可中斷性鐵律 (Interruptibility)
+- **永遠從元素「當前」位置與速度接續動畫**：禁止跳回起點或跳往上次動畫的終點。
+- **點擊立即切換狀態、禁鎖按鈕**：嚴禁使用 `isAnimating` 防呆鎖或暫時停用觸發器；動畫反映狀態，絕不阻擋或排隊狀態變更。
+- **高頻失敗模式與修正表**：
+  - 開合途中點擊反向操作時閃跳至全開/全關（`@keyframes` 總是從第一幀起跳）→ 改用 CSS `transition` 搭配 `@starting-style` 或 `data-mounted` 屬性。
+  - 快速重複點擊造成動畫從零重播 → 保持元件掛載，僅切換狀態（勿更改 `key`）。
+  - `AnimatePresence mode="wait"` 卡住新內容等待舊內容退場 → 改用 `mode="popLayout"` 或 `"sync"`。
+  - 退場遮罩（Overlay）在淡出期間吃掉背景點擊 → 關閉開始時立即加上 `pointer-events: none`。
+  - 快速切換後元件突然消失或殘留（舊 `setTimeout` / `animationend` 誤觸發）→ 每次狀態變更先取消前次計時器，卸載前再次核對當前狀態。
+  - 抽屜／Bottom Sheet 拖曳放手或中途攔截時死停 → 採用保留當前速度的 Spring 物理補間（Web 端優先選用 Base UI Drawer）。
+
+### 2. 幀預算與執行緒紀律 (Frame Budget & Thread Discipline)
+- **嚴禁 `transition-all` / `transition: all`**：必須顯式列出屬性（如 `transition-colors`、`transition-[transform,opacity]`），防止日後新增屬性意外觸發 Layout 重排動畫。
+- **禁以 React `useState` 驅動逐幀動畫**：在 `requestAnimationFrame`、Scroll 或 Pointer 事件中直接寫入 `ref.current.style` 或使用 Motion `useMotionValue`，避免每幀觸發元件 Re-render。
+- **離主執行緒優先**：在頁面導航、Hydration 或重運算期間若出現掉幀，優先改用 CSS Transitions 或 Web Animations API (`element.animate()`) 移離 JS 主執行緒。
+- **隱性效能陷阱**：避免在大型清單上動畫會觸發繼承的 CSS 自訂變數；動態 `blur()` 半徑保持在 `20px` 以下；`will-change: transform` 僅在實測出現 `1px` 位移時針對性使用，禁止全域亂撒。
+
+---
+
 ## 🚫 動效反模式 (Anti-Patterns)
 - ❌ **無意義的 Loop 晃動**：按鈕無故一直上下跳動（像 2000 年代 Flash 廣告）。
 - ❌ **全站無節制 Scrub**：連一般文字段落都綁定 scrub 滾動，導致閱讀困難。

@@ -14,11 +14,11 @@ description: "Phase 3 & 4 反罐頭前端視覺/互動總擎（含 gsap-motion, 
 | [`references/dial-matrix.md`](references/dial-matrix.md) | 三大旋鈕 (Variance, Motion, Density) 校準與 Surface Modes (Operate/Read/Persuade) | 需要微調視覺獨特性、動畫節奏、資訊密度或切換介面模式時 |
 | [`references/design-systems.md`](references/design-systems.md) | 官方設計系統映射 (M3, Fluent, Carbon, Polaris, Radix, shadcn) | 選擇或安裝企業級 UI 套件時 |
 | [`references/engineering-directives.md`](references/engineering-directives.md) | 字體、色彩、材質、Sticky-Stack/橫向滾動骨架與深色模式 | 實作進階版面、滾動視差或主題鎖定時 |
-| [`references/anti-slop-guide.md`](references/anti-slop-guide.md) | AI 罐頭特徵黑名單、Craft Floor 細節底線、Hallmark 5 維度評分與詞彙庫 | 執行視覺品質審查與 Anti-Slop 檢查時 |
-| [`references/gsap-motion.md`](references/gsap-motion.md) | GSAP 3、ScrollTrigger、`useGSAP` 生命週期清理與 GPU 加速 | 實作複雜時間軸動畫或滾動視差時 |
+| [`references/anti-slop-guide.md`](references/anti-slop-guide.md) | AI 罐頭黑名單、Craft Floor、CJK 排版、9-Pass 改版分級與 Dashboard/產業分流 | 執行視覺審查、舊頁 unslop 改版或 CJK 排版時 |
+| [`references/gsap-motion.md`](references/gsap-motion.md) | GSAP 3、ScrollTrigger、`useGSAP` 清理、GPU 加速、可中斷性與 Frame Budget | 實作時間軸動畫、抽屜轉場或排查掉幀/中斷卡頓時 |
 | [`references/cinematic-ui.md`](references/cinematic-ui.md) | 電影級敘事光影（諾蘭幾何、魏斯安德森對稱、維勒納夫巨構） | 打造品牌敘事、作品集或沉浸式視覺頁時 |
 | [`references/landing-page-cro.md`](references/landing-page-cro.md) | 高轉換落地頁 (CRO)：AIDA/PAS 文案、Hero、Social Proof、定價表 | 設計 SaaS / 產品行銷落地頁時 |
-| [`references/ux-audit.md`](references/ux-audit.md) | 格式塔心理學、費茨定律、44px 熱區、40% Disabled Opacity 與認知負荷三維度審查 | 執行 `/ui-check`、UX 易用性與無障礙審查時 |
+| [`references/ux-audit.md`](references/ux-audit.md) | 格式塔/費茨心理學、44px 熱區、CLS 排查與極端真實資料壓力測試 (Break-UI) | 執行 `/ui-check`、UX/CLS 審查與邊界破版壓測時 |
 | [`references/modern-web-platform.md`](references/modern-web-platform.md) | Google Chrome Modern Web 標準：Top-Layer (`<dialog>`/`popover`/`@starting-style`)、`interpolate-size`、`field-sizing`、`:user-invalid`、CJK IME 防呆與 WebMCP | 實作彈窗、表單驗證、自適應輸入框、深淺色 Token、CWV 優化或瀏覽器端 Agent 工具時 |
 
 ---
