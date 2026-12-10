@@ -14,12 +14,12 @@ description: "本地持久化 AI 記憶引擎（snapshot/handoff/recover/decisio
 | 類型 | 觸發時機 | 標準執行指令 |
 |:---|:---|:---|
 | **`milestone`** | 完成功能、修復 Bug 或通過 Phase 5 | `auto-snapshot capture milestone "變更摘要" --files "a.ts,b.ts" --tags "feat"` |
-| **`decision`**<br>*(ADR 決策)* | 做出技術選型、架構取捨或安全規範定案 | `auto-snapshot capture decision "決策標題" --decision "背景Context + 決策內容 + 取捨後果(Trade-offs)" --tags "arch,adr"` |
+| **`decision`**<br>*(ADR 決策)* | 做出技術選型、架構取捨或安全規範定案 | `auto-snapshot capture decision "決策標題" --decision "Context: <背景>; Decision: <定案>; Valid: <YYYY-MM-DD>~current; Rejected: <被否決方案> (<原因>); Trade-offs: <取捨>" --tags "arch,adr,branch:<name>"` |
 | **`handoff`**<br>*(Session 交接)* | 完成階段準備開新對話、或上下文達 75%–85% 高水位 | `auto-snapshot capture handoff "進度總結" --completed "已完成" --in-progress "進行中" --pending "待辦" --next-action "下一步"` |
 | **`phase_switch`** | 跨 Phase 切換（如 Phase 3 規劃 ➔ Phase 4 實作） | `auto-snapshot capture phase_switch "Phase 3 -> 4" --summary "規格已鎖定"` |
 | **`periodic`** | 長對話超過 15 輪之自動安全備份 | 自動觸發，防止意外中斷失憶 |
 
-> **雙軌同步鐵律**：每次執行 `milestone` 或 `handoff` 時，必須同步更新根目錄 `STATE.md` 的 `Last run` 時間戳記、`High Priority` 與 `Watch List`，讓下次新對話能以 0 探索成本瞬間掌握全局。
+> **雙軌同步鐵律**：每次執行 `milestone` 或 `handoff` 時，必須同步更新根目錄 `STATE.md` 的 `Last run` 時間戳記、`High Priority` 與 `Watch List`，讓下次新對話能以 0 探索成本瞬間掌握全局。處於 Git Worktree 或特性分枝時，領域標籤應置於 `--tags` 首位（`tags[0]` 決定語意分桶）再附帶 `branch:<name>`（Worktree 再加 `worktree:<basename>`），避免未合併 WIP 污染主線恢復。
 
 ---
 
@@ -45,6 +45,7 @@ description: "本地持久化 AI 記憶引擎（snapshot/handoff/recover/decisio
 
 - **C1 / N1 壓縮防線**：累積超過 200 筆快照觸發壓縮前，必須確保當前任務已閉環 (**C1**) 且非處於連續報錯卡死狀態 (**N1**)，避免將錯誤試錯過程寫入長期記憶（如 `memory-engine` Supabase）。
 - **防篡改校驗**：執行 `auto-snapshot verify` 可遍歷校驗 JSONL 的 `prev_hash -> hash -> merkle_root` 雜湊鏈完整性。
+- **寫入前隱私脫敏與 Worktree 隔離**：寫入快照前必先遮罩巢狀 `<private>...</private>` 區塊、URL 內嵌帳密（`<scheme>://<user>:<password>@`）、PEM 私鑰區塊與 Token（以 `[REDACTED]` 取代）；恢復時 `--query` 僅填任務關鍵字（禁塞 `branch:` 免誤判本地覆蓋），再依回傳 `tags` 的 `branch:<name>` 隔離並行分枝狀態，取代舊決策時於 `--decision` 註記 `Supersedes: <舊標題>` 與 `Valid / Rejected` 脈絡（完整規範見 [references/memory-hygiene.md](references/memory-hygiene.md)）。
 
 ---
 
