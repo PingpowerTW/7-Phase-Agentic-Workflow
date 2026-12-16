@@ -30,12 +30,29 @@ let swc;
 try {
   swc = require('@swc/core');
 } catch (err) {
-  if (err && err.code === 'MODULE_NOT_FOUND') {
-    console.warn('⚠️  [@swc/core 未安裝] 跳過 Level 0.5 AST Guard 檢驗。');
-    process.exit(0);
+  // SWC unavailable must not silently pass INV_WEB_01: fall back to a
+  // regex scan of the same targets so IME-unsafe Enter handlers still block.
+  console.warn(`⚠️  [ @swc/core 未安裝/不可用] 改用 regex fallback 檢驗 INV_WEB_01/INV_TS_01。(${err && err.message ? err.message : err})`);
+  const argv = process.argv.slice(2);
+  const sources = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--code' && argv[i + 1]) sources.push(argv[++i]);
+    else if (!argv[i].startsWith('-')) { try { sources.push(fs.readFileSync(argv[i], 'utf-8')); } catch (_) {} }
   }
-  console.error(`🛑 [@swc/core 載入失敗] ${err && err.message ? err.message : err}`);
-  process.exit(2);
+  let blocked = false;
+  for (const src of sources) {
+    const hasEnterHandler = /(?:onKeyDown|keydown)[\s\S]{0,400}?(?:['"]Enter['"]|keyCode\s*===?\s*13)/.test(src);
+    const hasImeGuard = /\bisComposing\b|(?:keyCode|which)\s*===?\s*229\b/.test(src);
+    if (/:\s*any\b|\bas\s+any\b|<any>/.test(src)) {
+      console.error('🛑 [BLOCK] INV_TS_01: 禁止使用 any 逃避型別檢查。');
+      blocked = true;
+    }
+    if (hasEnterHandler && !hasImeGuard) {
+      console.error('🛑 [BLOCK] INV_WEB_01: keydown 攔截 Enter 未做 CJK IME 組字檢查。FIX: 加上 if (e.isComposing || e.keyCode === 229) return;');
+      blocked = true;
+    }
+  }
+  process.exit(blocked ? 1 : 0);
 }
 
 function buildByteLineStarts(source) {
