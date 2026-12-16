@@ -317,9 +317,15 @@ denylist:
         self.assertEqual(tracker.adaptive_timeout_sec(10.0), 0.25)
         # Verify offline Handwired ReLU runs in run_guard do NOT pollute global _RUNTIME_TRACKER
         from local_guard import _RUNTIME_TRACKER
+        import local_guard as _lg
         _RUNTIME_TRACKER._samples.clear()
-        for _ in range(6):
-            run_guard("x = 1\n", label="Offline No-Pollute")
+        _orig_alive = _lg._is_local_endpoint_alive
+        _lg._is_local_endpoint_alive = lambda url: False
+        try:
+            for _ in range(6):
+                run_guard("x = 1\n", label="Offline No-Pollute")
+        finally:
+            _lg._is_local_endpoint_alive = _orig_alive
         self.assertIsNone(_RUNTIME_TRACKER.get())
         # Verify online HTTP 200 endpoint updates _RUNTIME_TRACKER while offline does not
         import http.server
