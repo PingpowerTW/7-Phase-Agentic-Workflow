@@ -319,3 +319,15 @@ grep -rn "await " --include="*.ts" --include="*.tsx" src/ | \
 - 中風險: X 個
 - 已修復: X 個
 ```
+
+---
+
+## Windows 執行期與編碼防坑 (WMI 常駐 + PS 5.1 UTF-8 BOM)
+
+1. **獨立背景常駐行程（避開 Job Object 誤殺）**：
+   - 在 Windows Shell（尤其是子行程環境）直接呼叫 `Start-Process` 啟動的背景服務，可能在 Shell 結束時被 Windows Job Object 一併回收。
+   - 需要跨指令長駐的服務（如 Gateway / 本機推論伺服器），應使用 WMI `Win32_Process.Create` 脫離父行程生命週期。
+2. **Python `venv` 雙行程對識別**：
+   - Windows `venv\Scripts\python.exe` 啟動器會產生「外殼 Launcher PID + 實際直譯器子 PID」成對行程（無 socket 的父行程為正常啟動器，不可誤當重複殘留強殺）。
+3. **PowerShell 5.1 中文 UTF-8 BOM 強制保留**：
+   - 自動編輯工具寫入 `.ps1` 時常剝除 UTF-8 BOM，導致含中文的腳本在 Windows PowerShell 5.1 被誤當 Big5 解析而語法崩潰；每次編輯含非 ASCII 字元的 `.ps1` 後必須立即補回 `0xEF, 0xBB, 0xBF` BOM。

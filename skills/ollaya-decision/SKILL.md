@@ -66,3 +66,19 @@ tail -f ~/.ollaya/ollaya.log
 # 重新啟動服務
 systemctl --user restart ollaya-decision.service
 ```
+
+---
+
+## Route A: Windows 純 CPU 0-VRAM ModernBERT (:11436) 與三層 PreRouter (v3.3.8)
+
+在 Windows 或純 CPU 環境（0 MB VRAM），可改走 `127.0.0.1:11436/v1/systemone` 的 ModernBERT Encoder 並搭配 `scripts/prerouter.py` 執行三層分流：
+
+1. **Layer 1（0 ms 確定性快篩）**：`provider="heuristic"` — 短招呼直接 `fast`、含程式碼區塊／高風險關鍵字直接 `deep`。
+2. **Layer 2（CPU <50 ms 分類）**：`provider="fast_decision"` — 模糊訊息才打 `:11436/v1/systemone` 取得 `[0.0, 1.0]` 難度分數。
+3. **契約與錯誤隔離（Fail-Open 保守進 `deep`）**：
+   - 回傳統一含 `provider` 與 `is_fallback` 雙訊號，避免無聲降級。
+   - 嚴格區分 `ClassifierMissingTierError`（模型回應但缺少有效分數）與 `TransportError`（網路／連線失敗）。
+
+```bash
+python scripts/prerouter.py "請問今天的專案進度有什麼需要補充？"
+```

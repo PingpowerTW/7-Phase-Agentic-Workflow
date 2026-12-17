@@ -34,7 +34,7 @@ if sys.platform == "win32":
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_GATE_PATH = REPO_ROOT / "gate.yaml" if (REPO_ROOT / "gate.yaml").exists() else (REPO_ROOT / "templates" / "loop-engineering" / "gate.yaml")
-GOVERNANCE_POLICY_FILES = ("gate.yaml", "invariants.yaml")
+GOVERNANCE_POLICY_FILES = ("gate.yaml", "invariants.yaml", "safety.md")
 
 
 def normalize_path(path_str: str) -> str:

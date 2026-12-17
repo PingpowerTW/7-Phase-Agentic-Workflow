@@ -132,8 +132,10 @@ class BM25:
                     tf = term_freqs[token]
                     idf = self.idf[token]
                     numerator = tf * (self.k1 + 1)
-                    denominator = tf + self.k1 * (1 - self.b + self.b * doc_len / self.avgdl)
-                    score += idf * numerator / denominator
+                    denom_norm = (doc_len / self.avgdl) if self.avgdl > 0 else 0
+                    denominator = tf + self.k1 * (1 - self.b + self.b * denom_norm)
+                    if denominator > 0:
+                        score += idf * numerator / denominator
 
             scores.append((idx, score))
 
@@ -149,7 +151,7 @@ def _load_csv(filepath):
 
 def _search_csv(filepath, search_cols, output_cols, query, max_results):
     """Core search function using BM25"""
-    if not filepath.exists():
+    if max_results <= 0 or not filepath.exists():
         return []
 
     data = _load_csv(filepath)
@@ -183,11 +185,20 @@ def detect_domain(query):
         "product": ["saas", "ecommerce", "e-commerce", "fintech", "healthcare", "gaming", "portfolio", "crypto", "dashboard"],
         "prompt": ["prompt", "css", "implementation", "variable", "checklist", "tailwind"],
         "style": ["style", "design", "ui", "minimalism", "glassmorphism", "neumorphism", "brutalism", "dark mode", "flat", "aurora"],
-        "ux": ["ux", "usability", "accessibility", "wcag", "touch", "scroll", "animation", "keyboard", "navigation", "mobile"],
-        "typography": ["font", "typography", "heading", "serif", "sans"]
+        "ux": [
+            "ux", "usability", "accessibility", "wcag", "touch", "scroll", "animation",
+            "keyboard", "navigation", "mobile", "sticky", "navbar", "focus", "error",
+            "validation", "orphan", "line balance",
+        ],
+        "typography": ["font", "typography", "heading", "serif", "sans"],
     }
 
-    scores = {domain: sum(1 for kw in keywords if kw in query_lower) for domain, keywords in domain_keywords.items()}
+    def _matches_kw(kw: str) -> bool:
+        if kw.isalnum() or " " in kw or "-" in kw:
+            return bool(re.search(rf"\b{re.escape(kw)}\b", query_lower))
+        return kw in query_lower
+
+    scores = {domain: sum(1 for kw in keywords if _matches_kw(kw)) for domain, keywords in domain_keywords.items()}
     best = max(scores, key=scores.get)
     return best if scores[best] > 0 else "style"
 

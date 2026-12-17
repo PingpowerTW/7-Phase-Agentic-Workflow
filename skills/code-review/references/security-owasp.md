@@ -213,3 +213,16 @@ echo ".env" >> .gitignore
 4. **未鑑權寫入端點與危險 CORS 組合**：
    - 所有狀態變更端點（`POST`/`PUT`/`PATCH`/`DELETE`，除登入/註冊/公開表單/Webhook 驗簽路由外）須具明確 Auth Middleware。
    - **危險 CORS**：嚴禁同時設定 `Access-Control-Allow-Origin: *`（或反射任意 `req.headers.origin`）搭配 `Access-Control-Allow-Credentials: true`。
+
+---
+
+## Python 動態工具沙箱與 SSRF 防線 (v3.3.8 實戰沉澱)
+
+1. **嚴格 AST 白名單（禁止整包 HTTP/URL 與內部模組逃逸）**：
+   - 嚴禁將整包 `urllib`、`httpx`、`requests` 列入動態程式碼匯入白名單；`urllib.request.urlopen("file:///...")` 與直連 `httpx.get("http://127.0.0.1:...")` 可直接繞過防護。僅放行精確子模組（如 `urllib.parse`）。
+   - 全面封鎖 `*` wildcard 匯入、相對匯入（`level > 0`），以及針對沙箱內部模組的重匯入逃逸（例如 `from sandbox_pkg import socket`）。
+2. **多跳轉與 DNS Rebinding SSRF 防護**：
+   - 送出請求前必須先解析所有 A/AAAA IP 紀錄，驗證每一個解析 IP 皆屬全域可路由位址（拒絕 `is_private` / `is_loopback` / `is_link_local` / `is_reserved`）。
+   - 必須關閉自動追蹤重新導向（`follow_redirects=False`），針對每個 `301/302/303/307/308` 的 `Location` 目標重新執行公開 URL/DNS 驗證，並強制設定 Response Byte 上限。
+3. **原子熱載入與類別名綁定**：
+   - 動態載入多類別檔案時，必須先驗證所有候選類別數、名稱格式（`class.name == file_stem`）與內建工具無碰撞後，才原子寫入 Registry；失敗時完整回滾檔案與記憶體狀態。

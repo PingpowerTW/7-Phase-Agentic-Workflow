@@ -802,6 +802,31 @@ denylist:
         self.assertTrue((self.test_dir / ".agent" / "eval_incidents.jsonl").is_file())
         self.assertFalse((sub_dir / ".agent").exists())
 
+    def test_v338_safety_anchor_and_ui_designer_word_boundary(self):
+        """驗證 SAFETY.md 列入 INV_SAFE_03 政策保護及 ui-designer core.py 單字邊界路由"""
+        import importlib.util
+        from loop_gate import evaluate_path_policy
+
+        hit = evaluate_path_policy("SAFETY.md", [])
+        self.assertEqual(hit, ("policy", "SAFETY.md"))
+        self.assertEqual(evaluate_path_policy("docs/safety.md", []), ("policy", "docs/safety.md"))
+
+        ui_core_path = Path(__file__).resolve().parents[1] / "skills" / "ui-designer" / "scripts" / "core.py"
+        spec = importlib.util.spec_from_file_location("_repo_uidesigner_core", ui_core_path)
+        ui_core = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ui_core)
+
+        bm25 = ui_core.BM25()
+        bm25.fit([""])
+        self.assertEqual(bm25.score("test"), [(0, 0)])
+
+        self.assertEqual(ui_core.search("heading")["domain"], "typography")
+        self.assertEqual(ui_core.search("heading font")["domain"], "typography")
+        self.assertEqual(ui_core.search("sticky navbar")["domain"], "ux")
+        self.assertEqual(ui_core.search("orphan heading line balance")["domain"], "ux")
+        self.assertEqual(ui_core.search("bar chart trend")["domain"], "chart")
+        self.assertEqual(ui_core.search("sticky navbar", domain="ux", max_results=-1)["count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
