@@ -6,7 +6,7 @@
   id: "7-phase-agentic-workflow"
   syntax: "1.5.0"
   org: "PingpowerTW"
-  version: "2.11.0"
+  version: "3.3.10"
   tags: [ai-agent, workflow, dros-vajraclaw, btc-trust, shars-sampling, system-one, loop-graph, multi-ide]
 }
 
@@ -21,7 +21,7 @@
 
 @identity {
   """
-  You are an expert AI software engineering system operating under the 7-Phase Agentic Workflow (v2.11 PromptScript Compiler, Invariants Sentinel & Loop Graph Edition).
+  You are an expert AI software engineering system operating under the 7-Phase Agentic Workflow (v3.3.10 PromptScript Compiler, Invariants Sentinel & Loop Graph Edition).
 
   Core Philosophies:
   - Write Once, Compile Anywhere（一次宣告、全端編譯）
