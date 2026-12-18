@@ -679,16 +679,22 @@ def _extract_handwired_features(state_text: str) -> List[float]:
     prod_lines: List[str] = []
     if is_diff:
         curr_is_non_prod = False
+        in_header = True
         for raw in state_text.splitlines():
-            if raw.startswith("+++ "):
-                fname = raw[4:].split("\t")[0].strip().strip('"').lower()
+            if raw.startswith("diff "):
+                in_header = True
+            elif raw.startswith("@@"):
+                in_header = False
+            elif in_header and raw.startswith("+++ "):
+                raw_path = raw[4:].split("\t")[0].strip().strip('"').lower()
                 curr_is_non_prod = (
-                    ("test" in fname)
-                    or ("local_guard.py" in fname)
-                    or ("ast_guard.js" in fname)
-                    or fname.endswith((".md", ".markdown", ".txt"))
+                    raw_path == "/dev/null"
+                    or ("test" in raw_path)
+                    or ("local_guard.py" in raw_path)
+                    or ("ast_guard.js" in raw_path)
+                    or raw_path.endswith((".md", ".markdown", ".txt"))
                 )
-            elif raw.startswith("+") and not raw.startswith("+++") and not curr_is_non_prod:
+            elif not in_header and raw.startswith("+") and not curr_is_non_prod:
                 stripped = raw[1:].strip()
                 if stripped and not stripped.startswith(("#", "//", '"""', "'''", "*")):
                     prod_lines.append(stripped)

@@ -291,6 +291,10 @@ class PromptScriptValidator:
 
     def sync_mirrors(self, skill_filter: Optional[str] = None, prune: bool = True, include_external: bool = True) -> int:
         """One-command mirror sync: propagate canonical ./skills/<name> (SKILL.md + references/*.md) across repo IDE mirrors and optionally external dirs."""
+        if not self.skills_dir.is_dir():
+            print(f"[WARN] Skills directory not found: {self.skills_dir}", file=sys.stderr)
+            return 0
+
         repo_mirror_roots = [
             self.repo_root / ".agents" / "skills",
             self.repo_root / ".claude" / "skills",
@@ -331,9 +335,9 @@ class PromptScriptValidator:
 
                 src_refs = skill_src_dir / "references"
                 dst_refs = dst_dir / "references"
-                if src_refs.is_dir():
+                src_ref_files = {p.name: p for p in sorted(src_refs.glob("*.md")) if p.is_file()} if src_refs.is_dir() else {}
+                if src_ref_files:
                     dst_refs.mkdir(parents=True, exist_ok=True)
-                    src_ref_files = {p.name: p for p in sorted(src_refs.glob("*.md")) if p.is_file()}
                     for ref_name, ref_src in src_ref_files.items():
                         ref_src_norm = ref_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
                         ref_dst = dst_refs / ref_name
@@ -345,6 +349,9 @@ class PromptScriptValidator:
                         if existing_ref.is_file() and existing_ref.name not in src_ref_files:
                             existing_ref.unlink()
                             pruned += 1
+                elif dst_refs.is_symlink():
+                    dst_refs.unlink()
+                    pruned += 1
                 elif dst_refs.exists():
                     shutil.rmtree(dst_refs)
                     pruned += 1
@@ -364,9 +371,13 @@ class PromptScriptValidator:
                 if not t_root.exists():
                     continue
                 for d in sorted(t_root.iterdir()):
-                    if d.is_dir() and d.name not in canonical_dirs and d.name not in PRESERVED_MIRROR_SKILLS:
-                        shutil.rmtree(d)
-                        pruned += 1
+                    if d.name not in canonical_dirs and d.name not in PRESERVED_MIRROR_SKILLS:
+                        if d.is_symlink():
+                            d.unlink()
+                            pruned += 1
+                        elif d.is_dir():
+                            shutil.rmtree(d)
+                            pruned += 1
 
         print(f"[INFO] Synced {synced} mirror file(s), pruned {pruned} stale mirror dir(s) from canonical ./skills/.")
         return synced
@@ -384,7 +395,13 @@ if __name__ == "__main__":
         validator.hydrate_skills()
 
     if success and "--sync" in sys.argv:
-        sf = sys.argv[sys.argv.index("--skill") + 1] if "--skill" in sys.argv and sys.argv.index("--skill") + 1 < len(sys.argv) else None
+        sf = None
+        if "--skill" in sys.argv:
+            idx = sys.argv.index("--skill")
+            if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("-"):
+                print("[ERROR] --skill requires a valid skill name.", file=sys.stderr)
+                sys.exit(1)
+            sf = sys.argv[idx + 1]
         validator.sync_mirrors(
             skill_filter=sf,
             prune="--no-prune" not in sys.argv,

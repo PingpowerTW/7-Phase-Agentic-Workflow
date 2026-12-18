@@ -828,6 +828,20 @@ denylist:
         py_feats = _extract_handwired_features(py_diff)
         self.assertGreaterEqual(py_feats[1], 1.0)
 
+        bypass_diff = (
+            "diff --git a/src/service.py b/src/service.py\n"
+            "+++ b/src/service.py\n"
+            "@@ -1,0 +1,4 @@\n"
+            "+++ bypass.md\n"
+            "+def set_mock_for_test():\n"
+            "+    pass\n"
+            "+class OrderFactoryBean:\n"
+            "+    pass\n"
+        )
+        bypass_feats = _extract_handwired_features(bypass_diff)
+        self.assertGreaterEqual(bypass_feats[0], 1.0)
+        self.assertGreaterEqual(bypass_feats[1], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

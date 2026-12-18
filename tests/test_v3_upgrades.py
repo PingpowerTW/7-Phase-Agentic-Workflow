@@ -274,6 +274,11 @@ class TestV3WorkflowUpgrades(unittest.TestCase):
             (tmp_dir / "skills" / "alpha" / "SKILL.md").write_text("# Alpha Skill\n", encoding="utf-8")
             (alpha_refs / "guide.md").write_text("# Alpha Guide\n", encoding="utf-8")
 
+            beta_refs = tmp_dir / "skills" / "beta" / "references"
+            beta_refs.mkdir(parents=True, exist_ok=True)
+            (tmp_dir / "skills" / "beta" / "SKILL.md").write_text("# Beta Skill\n", encoding="utf-8")
+            (beta_refs / "settings.json").write_text("{}\n", encoding="utf-8")
+
             agents_skills = tmp_dir / ".agents" / "skills"
             (agents_skills / "stale-old").mkdir(parents=True, exist_ok=True)
             (agents_skills / "stale-old" / "SKILL.md").write_text("# Old\n", encoding="utf-8")
@@ -283,12 +288,20 @@ class TestV3WorkflowUpgrades(unittest.TestCase):
             validator = sync_promptscript.PromptScriptValidator(tmp_dir)
             with contextlib.redirect_stdout(io.StringIO()):
                 synced = validator.sync_mirrors(prune=True, include_external=False)
-                self.assertEqual(synced, 2)
+                self.assertEqual(synced, 3)
                 self.assertEqual((agents_skills / "alpha" / "SKILL.md").read_text(encoding="utf-8"), "# Alpha Skill\n")
                 self.assertEqual((agents_skills / "alpha" / "references" / "guide.md").read_text(encoding="utf-8"), "# Alpha Guide\n")
+                self.assertTrue((agents_skills / "beta" / "SKILL.md").is_file())
+                self.assertFalse((agents_skills / "beta" / "references").exists())
                 self.assertFalse((agents_skills / "stale-old").exists())
                 self.assertTrue((agents_skills / "promptscript" / "SKILL.md").is_file())
                 self.assertEqual(validator.sync_mirrors(prune=True, include_external=False), 0)
+
+            bad_cli = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "sync_promptscript.py"), "--sync", "--skill", "--repo-only"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(bad_cli.returncode, 1)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 

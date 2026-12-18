@@ -12,7 +12,7 @@ Last run: 2026-12-18T18:15:00+08:00 (v3.3.10 Token Diet SSOT、IDE 鏡像零漂�
 ## High Priority (Current / Latest)
 
 - [x] **v3.3.10 Always-On Token Diet & Zero-Drift Convergence (2026-12-18)**:
-  - **常駐規則瘦身與 SSOT 擴充**：同步瘦身後之 `AGENTS.md`（`-29%`）、`GEMINI.md` 與 `.agents/AGENTS.md`（`-70%`），並將 `.agents/AGENTS.md` 納入 `scripts/loop_drift.py --sync-ssot`（8 類共享檔案清單）。
+  - **常駐規則瘦身與 SSOT 擴充**：同步瘦身後之 `AGENTS.md`（`-29%`）、`GEMINI.md` 與 `.agents/AGENTS.md`（`-70%`），並將 `.agents/AGENTS.md` 納入 `scripts/loop_drift.py --sync-ssot`（20 筆核心 SSOT 檔案清單）。
   - **IDE 鏡像收斂 (`scripts/sync_promptscript.py --sync`)**：實作缺失目錄建立、`references/*.md` 同步與過期鏡像目錄自動修剪（保留 `promptscript`），`.agents`/`.claude`/`.factory`/`.github` 統一收斂為精準 17+1 技能；補齊 `tests/test_v3_upgrades.py` 單測。
   - **歷史治理歸檔與文件同步**：將 7 份舊根目錄治理檔歸檔至 `docs/archive/governance/`（對齊 `LOOP.md`），並更新 `README.md`（v3.3.10、Orchestrator 路由與 `/swarm`）與 `STATE.md` 相對路徑。
 - [x] **`ast_guard.js` Regex Fallback & `test_local_guard.py` 隔離修復 (2026-12-16)**:
