@@ -26,6 +26,9 @@ if sys.platform == "win32":
         pass
 
 
+PRESERVED_MIRROR_SKILLS = {"promptscript"}
+
+
 class PromptScriptValidator:
     def __init__(self, repo_root: Path):
         self.repo_root = repo_root
@@ -286,37 +289,86 @@ class PromptScriptValidator:
         print(f"[INFO] Hydrated {hydrated_count} compiled SKILL.md stub file(s) from canonical ./skills/.")
         return hydrated_count
 
-    def sync_mirrors(self, skill_filter: Optional[str] = None) -> int:
-        """One-command mirror sync: propagate canonical ./skills/<name>/SKILL.md across IDE folders and global config."""
-        target_roots = [
+    def sync_mirrors(self, skill_filter: Optional[str] = None, prune: bool = True, include_external: bool = True) -> int:
+        """One-command mirror sync: propagate canonical ./skills/<name> (SKILL.md + references/*.md) across repo IDE mirrors and optionally external dirs."""
+        repo_mirror_roots = [
             self.repo_root / ".agents" / "skills",
             self.repo_root / ".claude" / "skills",
             self.repo_root / ".factory" / "skills",
             self.repo_root / ".github" / "skills",
-            Path.home() / ".gemini" / "config" / "skills",
         ]
-        parent_ws = self.repo_root.parent
-        if parent_ws != self.repo_root and (parent_ws / ".agents" / "skills").exists():
-            target_roots.append(parent_ws / ".agents" / "skills")
+        external_roots = []
+        if include_external:
+            external_roots.append(Path.home() / ".gemini" / "config" / "skills")
+            parent_ws = self.repo_root.parent
+            if parent_ws != self.repo_root and (parent_ws / ".agents" / "skills").exists():
+                external_roots.append(parent_ws / ".agents" / "skills")
+
+        canonical_dirs = {
+            d.name: d
+            for d in sorted(self.skills_dir.iterdir())
+            if d.is_dir() and (d / "SKILL.md").is_file()
+        }
 
         synced = 0
-        for skill_src_dir in sorted(self.skills_dir.iterdir()):
-            if not skill_src_dir.is_dir():
-                continue
-            if skill_filter and skill_src_dir.name != skill_filter:
+        pruned = 0
+        for name, skill_src_dir in canonical_dirs.items():
+            if skill_filter and name != skill_filter:
                 continue
             src_md = skill_src_dir / "SKILL.md"
-            if not src_md.is_file():
-                continue
             src_norm = src_md.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-            for t_root in target_roots:
-                dst_md = t_root / skill_src_dir.name / "SKILL.md"
+
+            for t_root in repo_mirror_roots:
+                if not t_root.exists():
+                    continue
+                dst_dir = t_root / name
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                dst_md = dst_dir / "SKILL.md"
+                dst_norm = dst_md.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if dst_md.is_file() else None
+                if dst_norm != src_norm:
+                    dst_md.write_text(src_norm, encoding="utf-8", newline="\n")
+                    synced += 1
+
+                src_refs = skill_src_dir / "references"
+                dst_refs = dst_dir / "references"
+                if src_refs.is_dir():
+                    dst_refs.mkdir(parents=True, exist_ok=True)
+                    src_ref_files = {p.name: p for p in sorted(src_refs.glob("*.md")) if p.is_file()}
+                    for ref_name, ref_src in src_ref_files.items():
+                        ref_src_norm = ref_src.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                        ref_dst = dst_refs / ref_name
+                        ref_dst_norm = ref_dst.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if ref_dst.is_file() else None
+                        if ref_dst_norm != ref_src_norm:
+                            ref_dst.write_text(ref_src_norm, encoding="utf-8", newline="\n")
+                            synced += 1
+                    for existing_ref in sorted(dst_refs.glob("*.md")):
+                        if existing_ref.is_file() and existing_ref.name not in src_ref_files:
+                            existing_ref.unlink()
+                            pruned += 1
+                elif dst_refs.exists():
+                    shutil.rmtree(dst_refs)
+                    pruned += 1
+
+            for t_root in external_roots:
+                if not t_root.exists():
+                    continue
+                dst_md = t_root / name / "SKILL.md"
                 if dst_md.is_file() and dst_md.resolve() != src_md.resolve():
                     dst_norm = dst_md.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
                     if dst_norm != src_norm:
                         dst_md.write_text(src_norm, encoding="utf-8", newline="\n")
                         synced += 1
-        print(f"[INFO] Synced {synced} mirror SKILL.md file(s) from canonical ./skills/.")
+
+        if prune and not skill_filter:
+            for t_root in repo_mirror_roots:
+                if not t_root.exists():
+                    continue
+                for d in sorted(t_root.iterdir()):
+                    if d.is_dir() and d.name not in canonical_dirs and d.name not in PRESERVED_MIRROR_SKILLS:
+                        shutil.rmtree(d)
+                        pruned += 1
+
+        print(f"[INFO] Synced {synced} mirror file(s), pruned {pruned} stale mirror dir(s) from canonical ./skills/.")
         return synced
 
 
@@ -333,7 +385,11 @@ if __name__ == "__main__":
 
     if success and "--sync" in sys.argv:
         sf = sys.argv[sys.argv.index("--skill") + 1] if "--skill" in sys.argv and sys.argv.index("--skill") + 1 < len(sys.argv) else None
-        validator.sync_mirrors(skill_filter=sf)
+        validator.sync_mirrors(
+            skill_filter=sf,
+            prune="--no-prune" not in sys.argv,
+            include_external="--repo-only" not in sys.argv,
+        )
 
     sys.exit(0 if success else 1)
 

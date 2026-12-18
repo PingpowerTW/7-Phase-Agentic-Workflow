@@ -7,6 +7,8 @@ Tests:
   3. stage_runner.py FILE extraction, surgical PATCH replacement, mismatch blocking, and path traversal defense
 """
 
+import contextlib
+import io
 import shutil
 import subprocess
 import sys
@@ -22,6 +24,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import capsule  # noqa: E402
 import local_guard  # noqa: E402
 import stage_runner  # noqa: E402
+import sync_promptscript  # noqa: E402
 
 
 class TestV3WorkflowUpgrades(unittest.TestCase):
@@ -261,6 +264,33 @@ class TestV3WorkflowUpgrades(unittest.TestCase):
         self.assertEqual(empty_recalled, [])
         for key in ("sink_count", "long_range_count", "window_count", "total_snapshots", "covered"):
             self.assertIn(key, empty_stats)
+
+    def test_sync_promptscript_mirrors_creates_prunes_and_preserves(self):
+        """sync_mirrors must create missing mirrors + references, prune stale dirs, preserve promptscript, and be idempotent."""
+        tmp_dir = Path(tempfile.mkdtemp(prefix="sync_mirrors_test_"))
+        try:
+            alpha_refs = tmp_dir / "skills" / "alpha" / "references"
+            alpha_refs.mkdir(parents=True, exist_ok=True)
+            (tmp_dir / "skills" / "alpha" / "SKILL.md").write_text("# Alpha Skill\n", encoding="utf-8")
+            (alpha_refs / "guide.md").write_text("# Alpha Guide\n", encoding="utf-8")
+
+            agents_skills = tmp_dir / ".agents" / "skills"
+            (agents_skills / "stale-old").mkdir(parents=True, exist_ok=True)
+            (agents_skills / "stale-old" / "SKILL.md").write_text("# Old\n", encoding="utf-8")
+            (agents_skills / "promptscript").mkdir(parents=True, exist_ok=True)
+            (agents_skills / "promptscript" / "SKILL.md").write_text("# PromptScript\n", encoding="utf-8")
+
+            validator = sync_promptscript.PromptScriptValidator(tmp_dir)
+            with contextlib.redirect_stdout(io.StringIO()):
+                synced = validator.sync_mirrors(prune=True, include_external=False)
+                self.assertEqual(synced, 2)
+                self.assertEqual((agents_skills / "alpha" / "SKILL.md").read_text(encoding="utf-8"), "# Alpha Skill\n")
+                self.assertEqual((agents_skills / "alpha" / "references" / "guide.md").read_text(encoding="utf-8"), "# Alpha Guide\n")
+                self.assertFalse((agents_skills / "stale-old").exists())
+                self.assertTrue((agents_skills / "promptscript" / "SKILL.md").is_file())
+                self.assertEqual(validator.sync_mirrors(prune=True, include_external=False), 0)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

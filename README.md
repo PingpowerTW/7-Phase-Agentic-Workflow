@@ -1,6 +1,6 @@
 # 🚀 7-Phase Agentic Workflow (7 階段代理人協作與 Token 經濟學架構)
 
-> **版本**：v3.3.7 (Latent Sparse Attention D-LSA Ward Bucket Recall, Graphify v0.9.x, DeepInfer 4-Pillar Absorption, Ponytail 5 & codebase-memory-mcp PR #2613/#2839)  
+> **版本**：v3.3.10 (Always-On Token Diet -38%, Native `/swarm` Safety Net, Orchestrator Dual-Model Routing, `ast_guard.js` SWC Regex Fallback & Zero-Drift IDE Mirror Sync)  
 > **適用環境**：Google Antigravity, Claude Code, Cursor, Windsurf, GitHub Copilot, Gemini CLI, Factory, OpenCode 等 49+ 款主流 AI 開發環境  
 > **核心理念**：Token 經濟學優先 (Token-First)、零非必要生產接縫 (Zero Production Seams)、消除雙倍手抄稅 (Direct Surgical Write)、三審合一對抗審查 (Unified 3-in-1 Adversarial Audit)、本機 0-Token 物理阻斷 (Handwired ReLU Guard)、熱力學防幻覺 (BTC Trust)、長任務自適應熱蒸餾 (SelfCompact)、Harness² 雙層遞迴自進化 (Recursive Experience Library)、Anthropic 事故回滾評測集 (Incident-to-Eval Pipeline)、Prefrontal-AI D-LSA 階層式語意桶三段式記憶檢索 (Ward Semantic Bucket Recall)、DeepInfer 四大核心演算法 (SWA Bounded Replay, DSpark Scheduling, Engram Fingerprinting, Median Runtime Tracker)、專案配置防投毒 (INV_SAFE_05) 與最內層符號爆炸半徑分析。
 
@@ -167,29 +167,29 @@ flowchart LR
     P5 --> P6["Phase 6: Evolve<br/>狀態脊椎同步"]
 ```
 
-| Phase | 階段名稱 | 核心動作 (Key Action) | 交付物 (Deliverable) | 推薦模型 |
+| Phase | 階段名稱 | 核心動作 (Key Action) | 交付物 (Deliverable) | 推薦模型 / Orchestrator |
 |:---:|:---|:---|:---|:---|
-| **Phase 0** | **Spec (規格定義)** | 用自然語言釐清 What & Why，貫徹 **Ponytail 階梯 1 (YAGNI)**，產出可驗證成功條件。 | `spec.md` | Claude Opus / Pro |
-| **Phase 1** | **Context & Validation** | 執行 `loop_graph.py --map` 探索調用鏈，落實 **Ponytail 階梯 2 (現有重用)**，驗證可行性。 | AST 調用清單 | Claude Opus / Pro |
-| **Phase 2** | **Debt Audit** | 盤點受影響範圍之 Code Smells，執行 **`/ponytail-debt`** 記錄捷徑與門檻。 | Debt Ledger | Claude Opus / Pro |
-| **Phase 3** | **Design Proposal** | 提出技術架構，優先選擇標準庫與原生平台特性（**Ponytail 階梯 3~5**），進行上下文熱蒸餾。 | `DESIGN.md` | Claude Opus / Pro |
-| **Phase 4** | **Implementation** | 進行原子開刀實作，落實 **Ponytail 階梯 6~7**、Karpathy 護欄與 Caveman 壓縮模式。 | Atomic Diffs | **Gemini Flash** |
-| **Phase 5** | **Test & Review** | 執行垂直切片 TDD、**三審合一對抗審查 (`/review`)** 與 **System 1 本機門禁 (`local_guard.py`)**。 | 100% 綠燈報告 | Claude / Pro |
-| **Phase 6** | **Evolve (回顧演進)** | 對照 `spec.md` 逐項驗收，結算 **`/ponytail-gain`** 代碼淨減行數，同步 `auto-snapshot` 與 `STATE.md`。 | Snapshot & ADR | Claude Opus / Pro |
+| **Phase 0** | **Spec (規格定義)** | 用自然語言釐清 What & Why，貫徹 **Ponytail 階梯 1 (YAGNI)**，產出可驗證成功條件。 | `spec.md` | **Neon / Carbon High** (Claude Opus / Pro) |
+| **Phase 1** | **Context & Validation** | 執行 `loop_graph.py --map` 探索調用鏈，落實 **Ponytail 階梯 2 (現有重用)**，驗證可行性。 | AST 調用清單 | **Neon / Carbon High** (Claude Opus / Pro) |
+| **Phase 2** | **Debt Audit** | 盤點受影響範圍之 Code Smells，執行 **`/ponytail-debt`** 記錄捷徑與門檻。 | Debt Ledger | **Neon / Carbon High** (Claude Opus / Pro) |
+| **Phase 3** | **Design Proposal** | 提出技術架構，優先選擇標準庫與原生平台特性（**Ponytail 階梯 3~5**），進行上下文熱蒸餾。 | `DESIGN.md` | **Neon / Carbon High** (Claude Opus / Pro) |
+| **Phase 4** | **Implementation** | 進行原子開刀實作，落實 **Ponytail 階梯 6~7**、Karpathy 護欄與 Caveman 壓縮模式。 | Atomic Diffs | **Hydrogen High / Flash** (自動交棒) |
+| **Phase 5** | **Test & Review** | 執行垂直切片 TDD、**三審合一對抗審查 (`/review`)** 與 **System 1 本機門禁 (`local_guard.py`)**。 | 100% 綠燈報告 | **Neon / Carbon High** (自動回交複審) |
+| **Phase 6** | **Evolve (回顧演進)** | 對照 `spec.md` 逐項驗收，結算 **`/ponytail-gain`** 代碼淨減行數，同步 `auto-snapshot` 與 `STATE.md`。 | Snapshot & ADR | **Neon / Carbon High** (Claude Opus / Pro) |
 
 ---
 
 ## 🤖 多代理人模式對比 (Multi-Agent Modes Matrix)
 
-| 比較維度 | 🛡️ 單兵模式 (Base Framework) | 🤝 `/teamwork` 品質制衡軍團 | 🚀 `/agy-studio` 全端工作室 |
-|---|---|---|---|
-| **核心定位** | 日常開發、快速修復、行為紀律 | 5 人關鍵品質制衡與架構重構 | 7 人全端專家工作室 (DB+API+UI) |
-| **觸發方式** | 預設模式 (無需任何指令) | **手動顯式指令 (`/teamwork`)** | **手動顯式指令 (`/agy-studio`)** |
-| **角色編制** | 1 (主代理人全權負責) | 1 Sentinel + 1 Worker + 1 Reviewer/Critic/Auditor (三審合一) | 1 Lead + 3 Fullstack Workers + 1 統一審查官 |
-| **檔案寫入權限** | 主代理人直接手術式開刀 | **Worker 在沙盒/目標路徑直接寫入** | **領域 Worker 依契約直接寫入** |
-| **審查機制** | System 1 本機門禁檢查 | **三審合一對抗審查 (REJECT 預設立場)** | **三審合一對抗審查 + Anti-Slop 前端門禁** |
-| **Token 能耗** | 🟢 **極低** (最經濟) | 🟡 **中等** (單輪對抗審查) | 🟠 **受控** (三審合一 + 原子直寫) |
-| **適用範圍** | 1~2 個檔案、Bug 修復、小功能 | ≥3 個檔案、關鍵核心重構、架構改版 | 全新全端模組、包含資料庫遷移與完整 UI |
+| 比較維度 | 🛡️ 單兵模式 (Base Framework) | 🤝 `/teamwork` 品質制衡軍團 | 🚀 `/agy-studio` 全端工作室 | 🐝 `/swarm` 原生多軌並行 |
+|---|---|---|---|---|
+| **核心定位** | 日常開發、快速修復、行為紀律 | 5 人關鍵品質制衡與架構重構 | 7 人全端專家工作室 (DB+API+UI) | 多條獨立軌道並行重構與驗證 |
+| **觸發方式** | 預設模式 (無需任何指令) | **手動顯式指令 (`/teamwork`)** | **手動顯式指令 (`/agy-studio`)** | **手動顯式指令 (`/swarm`)** |
+| **角色編制** | 1 (主代理人全權負責) | 1 Sentinel + 1 Worker + 1 Reviewer/Critic/Auditor (三審合一) | 1 Lead + 3 Fullstack Workers + 1 統一審查官 | **2–4 Hydrogen Workers : 1 Neon Verifier** |
+| **檔案寫入權限** | 主代理人直接手術式開刀 | **Worker 在沙盒/目標路徑直接寫入** | **領域 Worker 依契約直接寫入** | **`workspace: "share"` 隔離（Merge-before-Kill）** |
+| **審查機制** | System 1 本機門禁檢查 | **三審合一對抗審查 (REJECT 預設立場)** | **三審合一對抗審查 + Anti-Slop 前端門禁** | **分軌 `local_guard` + 合入複驗（單批 ≤8 檔）** |
+| **Token 能耗** | 🟢 **極低** (最經濟) | 🟡 **中等** (單輪對抗審查) | 🟠 **受控** (三審合一 + 原子直寫) | 🟡 **休眠 0 Token**（僅 `@name` 喚醒計費） |
+| **適用範圍** | 1~2 個檔案、Bug 修復、小功能 | ≥3 個檔案、關鍵核心重構、架構改版 | 全新全端模組、包含資料庫遷移與完整 UI | 可拆分為多條無/低耦合軌道之大重構 |
 
 ---
 
@@ -270,6 +270,7 @@ def quality_gate_execution(task):
 |:---|:---|:---|
 | **`/spec`** | **規格定義** | 進入 Phase 0，透過反詰問問答對齊 What/Why，產出具驗證標準的 `spec.md`。 |
 | **`/teamwork`** | **品質制衡軍團** | **手動顯式召喚** 5 人品質制衡軍團（Worker 直接手術式寫入 ➔ 三審合一對抗審查）。 |
+| **`/swarm`** | **原生多軌並行** | **手動顯式啟動** `2–4 Hydrogen Workers : 1 Neon Verifier`，強制 `workspace: "share"` 隔離與 Merge-before-Kill。 |
 | **`/agy-studio`**| **全端工作室** | **手動顯式召喚** 7 人全端工作室完成 DB + API + UI 全流程交付。 |
 | **`/ponytail`** | **偷懶模式** | 啟動資深偷懶工程師 7 階梯思考，挑選最偷懶、代碼量最少且正確的解法。 |
 | **`/ponytail-review`** | **過度工程審查** | 審查 Diff 是否違反 Ponytail 階梯，獵殺未要求的抽象與多餘包裝。 |

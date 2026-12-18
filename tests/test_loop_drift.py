@@ -166,8 +166,10 @@ Last run: {now_iso}
         sub_dir = self.test_dir / "7-Phase-Agentic-Workflow"
         sub_dir.mkdir(parents=True, exist_ok=True)
         (self.test_dir / "scripts").mkdir(parents=True, exist_ok=True)
+        (self.test_dir / ".agents").mkdir(parents=True, exist_ok=True)
         for fname, content in (
             ("AGENTS.md", "# AGENTS\n"),
+            (".agents/AGENTS.md", "# Auto-Snapshot Rules\n"),
             ("GEMINI.md", "# GEMINI v2\n"),
             ("LOOP.md", "# LOOP\n"),
             ("layers.json", "{}\n"),
@@ -178,8 +180,8 @@ Last run: {now_iso}
 
         with contextlib.redirect_stdout(io.StringIO()):
             copied = sync_ssot_to_submodule(self.test_dir)
-            self.assertEqual(copied, 7)
-            for rel in ("GEMINI.md", "gate.yaml", "layers.json", "scripts/swc_extractor.js", "scripts/guard.ps1"):
+            self.assertEqual(copied, 8)
+            for rel in (".agents/AGENTS.md", "GEMINI.md", "gate.yaml", "layers.json", "scripts/swc_extractor.js", "scripts/guard.ps1"):
                 self.assertEqual(
                     (sub_dir / rel).read_text(encoding="utf-8"),
                     (self.test_dir / rel).read_text(encoding="utf-8"),

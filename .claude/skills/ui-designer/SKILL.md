@@ -1,7 +1,6 @@
 ---
-# promptscript-generated: 2026-10-03T12:03:42.557Z | source: .promptscript/7phase.prs | target: claude
-name: "ui-designer"
-description: "Open Design 9-Section Design System & Dual-Track Token Engine"
+name: 設計師
+description: 旗艦級設計推理引擎。為多平台/框架提供專業 UI/UX 設計情報與設計系統自動生成。
 ---
 
 # 專家代理人：設計師 (Designer)

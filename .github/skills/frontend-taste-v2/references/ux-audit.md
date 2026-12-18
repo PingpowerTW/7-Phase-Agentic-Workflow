@@ -97,6 +97,37 @@ description: 使用者體驗審查，評估人性化操作、介面流暢度、�
 
 ---
 
+### 7. 佈局偏移 (CLS) 與極端資料壓力測試 (Fix-Layout-Shift & Break-UI)
+
+*(精煉自 `emilkowalski/skill`：`fix-layout-shift` & `break-ui`)*
+
+#### 7.1 Load + Post-Interaction CLS 排查
+- **測試條件**：Slow 4G 節流 + 停用快取，同時檢查手機寬度 (`390px`) 與桌面寬度 (`1440px`)。
+- **修根因、禁遮掩**：靠預留空間 (`aspect-ratio` / 骨架高度)、明確尺寸與匹配字體度量的 `@font-face` (`size-adjust` / ascent-override) 消除跳動；嚴禁靠隱藏頁面直到載入完成或淡入動畫遮掩位移。
+- **互動後 CLS 必檢清單**：
+  - 表單驗證錯誤訊息出現時是否把送出按鈕往下推？
+  - 動態按鈕文字切換（如 `Save → Saving…`、`Copy → Copied!`）是否造成按鈕寬度跳動？
+  - 即時更新的數字／價格／倒數是否遺漏 `font-variant-numeric: tabular-nums`？
+  - Hover 連結或 Tab 時是否因變粗 (`font-weight`) 或新增邊框而推擠鄰近元素？
+  - 開啟 Dialog/Menu 隱藏背景卷軸時頁面是否橫向跳動（應設 `scrollbar-gutter: stable`）？
+  - Toast、新版本橫幅或 Cookie 公告延遲出現時是否推擠主內容？
+
+#### 7.2 極端真實資料壓力測試 (Break-UI)
+- **真實且具結構依據的測試資料**：嚴禁使用 `"aaaaa..."` 無意義字串；從 schema / API 邊界取材，於真實容器寬度、`320px`、`200%` 瀏覽器縮放（及支援時的 Dark Mode / RTL）同時測以下邊界：
+  - **Empty (0 筆)**、**Single (1 筆，檢查單複數)**、**長／不可斷行字串（姓名、Email、URL）**、**選填欄位缺值（禁殘留孤立的 `—` 或空白佔位）**、**高字形／變音符號語系（如越南文、泰文避免被 `line-height` + `overflow: hidden` 裁切）**、**大量清單（1,000+ 筆須虛擬化或分頁）**。
+- **常見破版根因與修正**：
+  - 頭像／圖示／Badge／尾端 `•••` 按鈕被壓扁或擠出畫面 → 固定側設 `flex-shrink: 0`，文字欄設 `min-width: 0`（Grid 用 `minmax(0, 1fr)`）。
+  - 可換行多行清單列頭像飄移 → 列容器改頂部對齊 `align-items: flex-start`。
+  - 英文姓名縮寫誤切 Unicode / Emoji → 使用 `Intl.Segmenter` 取首尾字素叢集；複數用 `Intl.PluralRules`；數字用 `Intl.NumberFormat` + `tabular-nums`；頭像 `<img onError>` 退回縮寫佔位。
+- **Truncate / Wrap / Clamp 決策矩陣**：
+  - **Wrap（換行）**：使用者需完整辨識的主欄位（姓名、詳情頁標題）。
+  - **End-truncate（尾端省略 `...` + `title`/Tooltip）**：次要中繼資料（職稱、摘要預覽）。
+  - **Middle-truncate（中間省略）**：關鍵差異在尾端的字串（檔名 `Q3-report…v12-final.pdf`、同網域長 Email、路徑、Hash）。
+  - **Clamp（`line-clamp-2`）**：卡片多行摘要保持卡片高度齊平。
+  - **Never truncate（嚴禁截斷）**：金額、數量、日期與供比對的數值欄位。
+
+---
+
 ## 審查報告格式
 
 ```markdown

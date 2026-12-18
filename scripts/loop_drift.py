@@ -338,6 +338,7 @@ def sync_ssot_to_submodule(root_dir: Path) -> int:
         "gate.yaml",
         "layers.json",
         "AGENTS.md",
+        ".agents/AGENTS.md",
         "GEMINI.md",
         "LOOP.md",
         "tests/test_local_guard.py",

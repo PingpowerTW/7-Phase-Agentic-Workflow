@@ -73,6 +73,14 @@ Task: Rewrite the segment incorporating ONLY verified truths.
 
 ---
 
+## ⚡ 彈性驗證深度 (Elastic Depth) 與過循環熔斷 (Anti-Overthinking)
+
+- **Skip Gate（Tier 0/1 不過度驗證）**：單純小修、確定性查詢或已有明確單元測試覆蓋的常規改動，預設跳過 BTC 多路採樣與 SHARS，避免無效算力消耗。
+- **Elastic Depth（Tier 2/3 動態深度）**：多步驟推理或長規劃優先呼叫 `schedule_dspark_verification` 依累積信度動態截斷尾部低信心步驟。
+- **Anti-Overthinking（過循環早停）**：重寫／重試循環連續 2 輪未產生新物理事證（AST/測試結果無變化）或 $\Delta \text{Trust} \le 0$ 時，立即停止循環並轉為 `ABSTAIN` 向人類釐清，防止陷入重複思考。
+
+---
+
 ## 💻 內建 Python 腳本調用 (`skills/trust-governor/scripts/governor.py`)
 
 本模組提供零外部依賴的純 Python 標準庫實作，可直接在 Agent 內部調用：

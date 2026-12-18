@@ -1,7 +1,6 @@
 ---
-# promptscript-generated: 2026-10-03T12:03:42.557Z | source: .promptscript/7phase.prs | target: factory
 name: promptcraft
-description: Advanced Meta-Prompting, Plan-and-Execute, Reflexion & LLM-as-a-Judge Eval
+description: "提示詞工程流水線、語意壓縮、Plan-and-Execute 與 Meta-Prompting。觸發：/promptcraft, promptcraft, 優化提示詞, 寫提示詞, 系統提示詞, 壓縮提示詞, prompt engineering, meta-prompting."
 ---
 
 # PromptCraft — 高階 LLM 提示詞工程與 Agentic 認知架構

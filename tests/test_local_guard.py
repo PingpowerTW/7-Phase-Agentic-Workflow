@@ -802,6 +802,32 @@ denylist:
         self.assertTrue((self.test_dir / ".agent" / "eval_incidents.jsonl").is_file())
         self.assertFalse((sub_dir / ".agent").exists())
 
+    def test_handwired_features_skip_markdown_docs(self):
+        """驗證 _extract_handwired_features 略過 .md/.txt 文檔，同時仍偵測真實 .py 過度工程"""
+        from local_guard import _extract_handwired_features, handwired_system_one
+
+        md_lines = ["+class ExampleA:", "+class ExampleB:", "+class ExampleC:"] + [
+            f"+doc line {i}" for i in range(400)
+        ]
+        md_diff = (
+            "diff --git a/skills/demo/SKILL.md b/skills/demo/SKILL.md\n"
+            "+++ b/skills/demo/SKILL.md\n"
+            "@@ -1,0 +1,403 @@\n" + "\n".join(md_lines) + "\n"
+        )
+        self.assertEqual(_extract_handwired_features(md_diff), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        md_res = handwired_system_one(md_diff)
+        self.assertLess(md_res["overengineering_score"]["score"], 4.0)
+
+        py_diff = (
+            "diff --git a/src/service.py b/src/service.py\n"
+            "+++ b/src/service.py\n"
+            "@@ -1,0 +1,2 @@\n"
+            "+class OrderFactoryBean:\n"
+            "+    pass\n"
+        )
+        py_feats = _extract_handwired_features(py_diff)
+        self.assertGreaterEqual(py_feats[1], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

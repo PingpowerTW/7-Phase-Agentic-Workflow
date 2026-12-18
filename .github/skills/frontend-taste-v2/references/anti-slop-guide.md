@@ -119,6 +119,32 @@ This rule is non-negotiable. The agent has historically ignored em-dash limits w
   * On colored surfaces, tint secondary text from that hue or the foreground color, never neutral gray.
 * **Organic contours:** Never approximate photographic or organic subject cutouts with circles, polygons, or radial-gradient masks; derive an alpha matte or use a real cutout asset.
 
+### 9.I CJK Typography & Punctuation Discipline
+
+*(Adapted from `unslop` by Damir Sokolovsky (`@heydamir`), CC BY 4.0.)*
+
+* **Script-native font & root `lang`:** Always set `<html lang="zh-Hant">`, `zh-Hans`, `ja`, or `ko` for correct glyph shaping and line breaking. Never ship a CJK screen on a Latin-only font (Inter/Geist) with accidental system fallback — load a script-native family with real weights (e.g. `Noto Sans TC`, `Noto Sans JP`, `Pretendard`) and verify it loads.
+* **Weights & no faux-italic:** CJK strokes are dense, so headings at `600-700` are normal (keep to 3 weights, e.g. `400/500/700`; the Latin `400/500` cap does not apply). **Never use italic** on CJK (browsers synthesize slanted faux-italic); use weight or color for emphasis.
+* **Rhythm & tracking:** Body `line-height` `1.5-1.7`; `letter-spacing: 0` on body and small text (large headings at most `-0.01em` to `-0.02em`).
+* **Line breaking:** `line-break: strict` for Chinese/Japanese; `word-break: keep-all` + `overflow-wrap: anywhere` for Korean; `text-wrap: balance` on short headings.
+* **Punctuation consistency:** Traditional Chinese & Japanese use full-width corner brackets (`「」『』`、`，。`); Simplified Chinese uses curly quotes (`“”‘’`); Korean uses Latin punctuation. Never mix styles on one screen; full sentences keep `。`, while labels, buttons, and titles omit periods.
+
+### 9.J Redesign Triage, 9-Pass Order, Dashboard Craft & Industry Split
+
+*(Adapted from `unslop` by Damir Sokolovsky (`@heydamir`), CC BY 4.0, and `taste-skill` v2.5.)*
+
+* **3-Tier Redesign Triage:**
+  * *Heavy slop* (widespread color/type/icon/copy tells): run the full 9-pass redesign.
+  * *Light slop (Polish mode)*: keep the existing brand palette, type, layout, and visuals; fix only the audited tells.
+  * *No slop*: say so plainly and suggest at most 2-3 exact small refinements; never change a good screen just to make it different.
+* **Strict 9-Pass Execution Order (existing UI refactoring):** `1. Spacing (4px grid first) -> 2. Color -> 3. Icons -> 4. Copy (before type/layout so headline length dictates size) -> 5. Type -> 6. Layout -> 7. Details -> 8. Visuals -> 9. Motion (last, only once the static screen works)`.
+* **Dashboard & Container Craft:**
+  * Stat cards hold label + big figure + explicit comparison (`+12% vs last month`); **no decorative mini sparklines, tallies, or filler icons**.
+  * Chart hierarchy: one dominant main chart per screen (secondary data uses ranked bar lists or short tables, never two equal-size charts) and **one accent hue** highlighting the active/key series.
+  * **Nested Radius:** `innerRadius = max(4px, outerRadius - padding)`; do not make every element a pill.
+  * Dark themes build depth via surface steps and quiet hairlines (`6-10%` ramp text opacity), not heavy shadows or colored glows.
+* **Industry Visual Split:** Reserve shaders, WebGL, and dramatic scroll moments for software, tech, and gaming products; physical and local trades (cafes, retail, hospitality, services) use authentic photography and clean typography without visual gimmicks.
+
 ---
 
 
