@@ -1,6 +1,6 @@
 # Loop State — 7-Phase Agentic Workflow
 
-Last run: 2026-12-18T18:15:00+08:00 (v3.3.10 Token Diet SSOT、IDE 鏡像零漂移對齊與歷史治理歸檔)
+Last run: 2026-12-22T09:20:00+08:00 (完成 6 項核心技能與 3 份參考模組上游純吸收升級、IDE 鏡像 36 檔同步與 /review 安全範例邊界加固)
 
 ## Level 0: Macro Concept Anchor (Current Active Goal)
 
@@ -11,6 +11,8 @@ Last run: 2026-12-18T18:15:00+08:00 (v3.3.10 Token Diet SSOT、IDE 鏡像零漂�
 
 ## High Priority (Current / Latest)
 
+- [x] **上游技能純吸收升級與 `/review` 安全邊界加固 (2026-12-22)**:
+  - **6 項核心技能＋3 份參考模組**：同步 `ponytail`（`v5.4.0` 邊界鄰值與 PR 閉環）、`code-review`＋`security-owasp.md`（`addyosmani 0.6.20` `#851/#865/#866`、`mattpocock` `#1608/#1603`、`#1634`；`/review` 將 `realpath` 路徑 containment 範例加固為 `path.relative()`）、`frontend-taste-v2`＋`anti-slop-guide.md`/`modern-web-platform.md`（`taste-skill v2.6`、`unslop` Proof/生圖確認、`emil/ui-research`、`modern-web-guidance v1.0.2–1.0.5`）、`karpathy-guidelines`（`#1620/#1621/#1603`）、`context-pruner`（`agy-fast v0.4.0` `#199/#241`）、`auto-snapshot`（`agentmemory v0.9.37–38` 截斷與斷線通報），全數 `≤15 KB` 並完成 4 大 IDE 鏡像（36 檔）對齊。
 - [x] **v3.3.10 Always-On Token Diet & Zero-Drift Convergence (2026-12-18)**:
   - **常駐規則瘦身與 SSOT 擴充**：同步瘦身後之 `AGENTS.md`（`-29%`）、`GEMINI.md` 與 `.agents/AGENTS.md`（`-70%`），並將 `.agents/AGENTS.md` 納入 `scripts/loop_drift.py --sync-ssot`（20 筆核心 SSOT 檔案清單）。
   - **IDE 鏡像收斂 (`scripts/sync_promptscript.py --sync`)**：實作缺失目錄建立、`references/*.md` 同步與過期鏡像目錄自動修剪（保留 `promptscript`），`.agents`/`.claude`/`.factory`/`.github` 統一收斂為精準 17+1 技能；補齊 `tests/test_v3_upgrades.py` 單測。

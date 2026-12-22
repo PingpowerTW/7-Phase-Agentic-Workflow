@@ -149,6 +149,11 @@ onKeyDown={(e) => {
   - `6–9` 個互斥選項 → `<select>`
   - `10+` 或動態大量清單 → `<input list="...">` 搭配 `<datalist>`
 
+### 3.4 語義評分、原地骨架屏與右鍵選單 (`modern-web-guidance` v1.0.2–v1.0.5)
+- **Star Rating (`v1.0.5`)**：唯讀評分用 `<meter class="rating">`，可互動評分用 `<input type="range" class="rating">`（支援半星，原生自帶鍵盤/觸控/輔助科技語義；**嚴禁**用 radio 按鈕、可點 `<span>` 或手刻 ARIA `slider` 取代）。視覺採 CSS `mask` + 硬邊 `linear-gradient` 繪製星形，並於 `forced-colors` 模式下覆寫為系統色（`CanvasText`/`Highlight`）確保對比度。
+- **In-Place Skeleton (`v1.0.4`)**：直接對真實語義 DOM 原地著色，勿重複維護兩份佔位 `<div>` 樹：於載入容器加上 `aria-busy="true"`、`inert` 與 `aria-hidden="true"`（所有骨架樣式皆作用域化於 `[aria-busy="true"]`，移除屬性即還原內容），並另設獨立的 `role="status"` 空元素播報一次載入狀態。
+- **Accessible Context Menu (`v1.0.2`)**：以 `[popover]` 為基底實作 `menu`，推薦同時支援**右鍵點擊**（錨定於指標）與**可見選單按鈕**（錨定於項目），確保觸控、鍵盤與可發現性；**嚴禁**只做右鍵選單，除非該操作同時存在於常駐工具列且項目可先被選取。
+
 ---
 
 ## 4. CWV 效能、原生 HTML 消毒與 WebMCP (Performance, Sanitizer API & WebMCP)

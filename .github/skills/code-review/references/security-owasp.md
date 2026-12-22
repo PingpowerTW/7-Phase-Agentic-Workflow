@@ -213,3 +213,26 @@ echo ".env" >> .gitignore
 4. **未鑑權寫入端點與危險 CORS 組合**：
    - 所有狀態變更端點（`POST`/`PUT`/`PATCH`/`DELETE`，除登入/註冊/公開表單/Webhook 驗簽路由外）須具明確 Auth Middleware。
    - **危險 CORS**：嚴禁同時設定 `Access-Control-Allow-Origin: *`（或反射任意 `req.headers.origin`）搭配 `Access-Control-Allow-Credentials: true`。
+
+### 5. 代理限流、白名單更新與雙端路徑解析 (Hardening Patterns, 吸收自 `addyosmani/agent-skills` 0.6.20)
+- **代理後方 Rate Limit 歸因 (`#851`)**：反向代理/負載平衡器後方若未設定 `trust proxy`，`req.ip` 會退化為代理 IP 導致全站共用同一限流計數；須設精確 hop 數（禁設 `true` 防偽造 `X-Forwarded-For`）：
+  ```typescript
+  app.set('trust proxy', 1); // 精確匹配前置代理層數，嚴禁設 true
+  ```
+- **PATCH/UPDATE 欄位白名單 (`#865`)**：更新資源前一律經 Zod/Schema 顯式列出可修改欄位，丟棄 `ownerId`/`id`/`role` 等受保護欄位防 Mass Assignment：
+  ```typescript
+  const UpdateTaskSchema = z.object({
+    title: z.string().trim().min(1).max(200),
+    description: z.string().max(2000),
+    priority: z.enum(['low', 'medium', 'high']),
+  }).partial();
+  ```
+- **雙端 `realpath` 路徑 Containment (`#866`)**：檢查檔案路徑是否位於允許根目錄內前，**目標與 `ALLOWED_ROOTS` 兩側皆須先 `realpath()`**，避免 symlinked 系統根目錄（如 `/var`、`/tmp`）或 junction 導致誤拒或逃逸：
+  ```typescript
+  const target = await realpath(resolve(candidate));
+  const roots = await Promise.all(ALLOWED_ROOTS.map((r) => realpath(r)));
+  const inRoot = roots.some((r) => {
+    const rel = path.relative(r, target);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  });
+  ```

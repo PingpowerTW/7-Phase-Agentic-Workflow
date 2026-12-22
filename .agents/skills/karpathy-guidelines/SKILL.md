@@ -44,6 +44,7 @@ description: "Phase 0/3 LLM 寫碼防過度假設、規格反詰問與里程碑�
   3. **BTC 熱力學門禁**：面臨核心演算法或複雜邊界時，若信任評分 $T < 0.65$（或行為探針熵值 $\sigma_{\text{calib}} > 0.4$），**強制觸發主動棄權 (ABSTAIN)**，停下提問，絕不硬寫幻覺代碼。
   4. **`/spec` 收斂邊界 (What/Why vs How & Delta Specs)**：Phase 0 規格僅鎖定 **What、Why、明確排除項 (Non-Goals) 與驗收標準**，嚴禁在規格階段混入具體實作程式碼。若要變更**已上線的功能或既有規格**（吸收自 `addyosmani/agent-skills` #383），嚴禁重寫整份原規格，改寫精簡的 **Spec Delta**（僅含 `Objective`、`Current Behavior`、`New Behavior`、`Success Criteria`、`Boundary Deltas`），待上線後再併回主規格。
   5. **TRIZ 假妥協矛盾消解（`Inventive Catalyst`，吸收自 `google/elephant-goldfish-model`）**：在 Phase 0/3 規格與架構反詰問中，遇到「為了提升 X 必須犧牲 Y（如：高吞吐 vs. 一致性、擴充性 vs. 簡潔度）」的假兩難時，主動以架構分離（時間分離、讀寫分離、Functional Core / Imperative Shell）消解矛盾，拒絕未經檢驗的降級妥協。
+  6. **研究先於反詰問、零未定槽與已開啟來源引用 (`wayfinder` `#1620`/`#1621`/`#1603`)**：事實調查與程式碼研究必先完成並阻斷規格反詰問；規格地圖在任何 `Not yet specified` / 待定槽位清空前不得宣告定案；規格、分析與教學內容僅引用本會話實際讀取/開啟過的檔案與 URL，嚴禁憑印象編造連結或錨點。
 
 ## 5. 目標驅動執行與 Phase 3 最小里程碑 (Goal-Driven Execution & Milestones)
 
