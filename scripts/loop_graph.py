@@ -135,10 +135,10 @@ def _format_path_chain(path_steps: List[Dict[str, Any]]) -> str:
     return " ".join(chain)
 
 try:
-    from loop_gate import normalize_path
+    from loop_gate import normalize_path, match_glob
 except ImportError:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from loop_gate import normalize_path
+    from loop_gate import normalize_path, match_glob
 
 
 def compute_file_fingerprints(
@@ -777,6 +777,106 @@ class ArchitectureGraph:
                 dfs(mod_id)
 
         return sorted(cycles)
+
+    def check_layers(
+        self,
+        layers_config: Dict[str, Any],
+        target_files: Optional[Set[str]] = None,
+    ) -> Dict[str, Any]:
+        """Validate module imports and cycles against layers.json (INV_ARCH_01)."""
+        layers_map = layers_config.get("layers", {}) if isinstance(layers_config, dict) else {}
+        constraints = layers_config.get("constraints", {}) if isinstance(layers_config, dict) else {}
+        allow_same = constraints.get("allowSameLayerImports", True)
+        enforce_upward = constraints.get("enforceUpwardDependencyBlock", True)
+        target_norm = {normalize_path(f) for f in target_files} if target_files is not None else None
+
+        def _match_layer(rel_path: str) -> Optional[str]:
+            norm = normalize_path(rel_path)
+            for layer_key, layer_info in layers_map.items():
+                if not isinstance(layer_info, dict):
+                    continue
+                for pat in layer_info.get("patterns", []):
+                    if match_glob(pat, norm):
+                        return layer_key
+            return None
+
+        seen_violations: Set[Tuple[str, str, str, str]] = set()
+        violations: List[Dict[str, Any]] = []
+        for e in self.edges:
+            src, dst = e.get("source", ""), e.get("target", "")
+            if (
+                e.get("relation") != "imports"
+                or not src.startswith("mod:")
+                or not dst.startswith("mod:")
+                or src not in self.nodes
+                or dst not in self.nodes
+            ):
+                continue
+            src_file = normalize_path(self.nodes[src].get("file", ""))
+            dst_file = normalize_path(self.nodes[dst].get("file", ""))
+            if not src_file or not dst_file:
+                continue
+            if target_norm is not None and src_file not in target_norm:
+                continue
+            src_layer = _match_layer(src_file)
+            dst_layer = _match_layer(dst_file)
+            if not src_layer or not dst_layer:
+                continue
+
+            if src_layer == dst_layer:
+                if not allow_same:
+                    key = (src_file, dst_file, src_layer, dst_layer)
+                    if key not in seen_violations:
+                        seen_violations.add(key)
+                        violations.append({
+                            "rule": "INV_ARCH_01",
+                            "source": src_file,
+                            "target": dst_file,
+                            "source_layer": src_layer,
+                            "target_layer": dst_layer,
+                            "line": e.get("line"),
+                            "message": (
+                                f"{src_file} ({src_layer}) 禁止同層依賴 {dst_file} ({dst_layer})。"
+                                "FIX: 請將共用邏輯下沉至較低層或抽離至獨立模組。"
+                            ),
+                        })
+            elif enforce_upward:
+                allowed = set(layers_map[src_layer].get("allowedDependencies", []))
+                if dst_layer not in allowed:
+                    key = (src_file, dst_file, src_layer, dst_layer)
+                    if key not in seen_violations:
+                        seen_violations.add(key)
+                        allowed_str = sorted(allowed) if allowed else ["無"]
+                        violations.append({
+                            "rule": "INV_ARCH_01",
+                            "source": src_file,
+                            "target": dst_file,
+                            "source_layer": src_layer,
+                            "target_layer": dst_layer,
+                            "line": e.get("line"),
+                            "message": (
+                                f"{src_file} ({src_layer}) 禁止依賴 {dst_file} ({dst_layer})。"
+                                f"FIX: 僅允許依賴 {allowed_str}；請反轉依賴或將共用邏輯下沉至較低層。"
+                            ),
+                        })
+
+        violations.sort(key=lambda v: (v["source"], v["target"], v["source_layer"], v["target_layer"]))
+        cycles: List[List[str]] = []
+        if constraints.get("maxStronglyConnectedComponentSize") == 1:
+            all_cycles = self.find_cycles()
+            cycles = (
+                [c for c in all_cycles if any(_match_layer(p) is not None for p in c)]
+                if layers_map
+                else all_cycles
+            )
+            if target_norm is not None:
+                cycles = [c for c in cycles if any(normalize_path(p) in target_norm for p in c)]
+
+        return {
+            "violations": violations,
+            "cycles": cycles,
+            "ok": (not violations and not cycles),
+        }
 
     def inspect_symbol(
         self,
@@ -2182,6 +2282,8 @@ def main():
     parser.add_argument("--quiet-tests", action="store_true", help="With --diff-impact, print only impacted test paths (one per line)")
     parser.add_argument("--dead-code", action="store_true", help="Find unreferenced dead-code function candidates")
     parser.add_argument("--cycles", action="store_true", help="Detect circular module imports (exits 1 if any found)")
+    parser.add_argument("--check-layers", action="store_true", help="Validate module imports and cycles against layers.json (INV_ARCH_01)")
+    parser.add_argument("--layers-file", type=str, default="layers.json", help="Path to layers.json relative to --root")
     parser.add_argument("--symbol", type=str, help="One-symbol fast path: show definition source and all caller lines")
     parser.add_argument("--explore", nargs="+", metavar="QUERY", help="Single-call explore: source, usages, flow path, blast radius, and staleness")
     parser.add_argument("--census", action="store_true", help="Pre-index corpus census: categories, languages, and excluded noise files")
@@ -2231,8 +2333,8 @@ def main():
 
     is_query_mode = bool(
         args.dead_code or args.diff_impact or args.impact or args.path
-        or args.god_nodes or args.map or args.cycles or args.symbol
-        or args.explore or args.fingerprints
+        or args.god_nodes or args.map or args.cycles or args.check_layers
+        or args.symbol or args.explore or args.fingerprints
     )
     used_cached_only = False
     if is_query_mode:
@@ -2300,6 +2402,27 @@ def main():
         print(f"❌ Circular imports detected ({len(cycles)}):")
         for c in cycles:
             print("  - " + " ➔ ".join(c))
+        sys.exit(1)
+
+    if args.check_layers:
+        layers_path = root_dir / args.layers_file
+        if not layers_path.is_file():
+            print(f"ℹ️  No layers config found at {layers_path}; skipping INV_ARCH_01 check.")
+            return
+        try:
+            layers_cfg = json.loads(layers_path.read_text(encoding="utf-8"))
+        except Exception as err:
+            print(f"❌ Failed to parse {layers_path}: {err}")
+            sys.exit(1)
+        res = graph.check_layers(layers_cfg)
+        if res["ok"]:
+            print("✅ [INV_ARCH_01] Layer boundaries & cycle constraints cleared (0 violations).")
+            return
+        print(f"❌ [INV_ARCH_01] Architecture violations detected (layers={len(res['violations'])}, cycles={len(res['cycles'])}):")
+        for v in res["violations"]:
+            print(f"  - [{v['rule']}] {v['message']}")
+        for c in res["cycles"]:
+            print(f"  - [INV_ARCH_01] 環狀依賴: {' ➔ '.join(c)}。FIX: 請抽離共用介面或打破循環引用。")
         sys.exit(1)
 
     if args.symbol:

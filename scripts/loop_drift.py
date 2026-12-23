@@ -177,6 +177,62 @@ class DriftInspector:
         except Exception:
             pass
 
+    def check_layer_boundaries(self, changed_files: List[str]):
+        """Validate direct layer imports and cycles of changed code files against layers.json (INV_ARCH_01)."""
+        layers_path = next(
+            (c for c in (self.root / "layers.json", self.root / "templates" / "loop-engineering" / "layers.json") if c.is_file()),
+            None,
+        )
+        if layers_path is None:
+            return
+        code_exts = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+        code_files = [
+            normalize_path(f) for f in changed_files
+            if f.endswith(code_exts) and (self.root / f).is_file()
+        ]
+        if not code_files:
+            return
+        try:
+            layers_cfg = json.loads(layers_path.read_text(encoding="utf-8"))
+        except Exception as err:
+            self.log_finding(
+                rule_id="INV_ARCH_01",
+                severity="WARNING",
+                message=f"Failed to parse layers.json: {err}",
+                file_path="layers.json",
+            )
+            return
+
+        try:
+            from loop_graph import ArchitectureGraph, CodeAstScanner
+        except ImportError as err:
+            self.log_finding(
+                rule_id="INV_ARCH_01",
+                severity="WARNING",
+                message=f"loop_graph unavailable for layer check: {err}",
+                file_path="layers.json",
+            )
+            return
+
+        graph = ArchitectureGraph()
+        scanner = CodeAstScanner(self.root, graph)
+        cache_path = self.root / "graph-out" / "graph.json"
+        if cache_path.is_file():
+            scanner.scan_or_load_cached(cache_path)
+        else:
+            scanner.scan_repository()
+
+        res = graph.check_layers(layers_cfg, target_files=set(code_files))
+        for v in res["violations"]:
+            self.log_finding("INV_ARCH_01", "CRITICAL", v["message"], file_path=v["source"])
+        for c in res["cycles"]:
+            self.log_finding(
+                "INV_ARCH_01",
+                "CRITICAL",
+                f"偵測到環狀依賴: {' -> '.join(c)}。FIX: 請抽離共用介面或打破循環引用。",
+                file_path=c[0],
+            )
+
     def check_code_test_coevolution(self, changed_files: List[str]):
         """Audit whether changed code files (.py, .js, .ts) have companion test updates."""
         code_files = [
@@ -276,10 +332,13 @@ class DriftInspector:
         for f in files_to_check:
             self.scan_file_for_secrets(f)
 
-        # 3. Check code-test co-evolution
+        # 3. Check layer boundaries (INV_ARCH_01)
+        self.check_layer_boundaries(files_to_check)
+
+        # 4. Check code-test co-evolution
         self.check_code_test_coevolution(files_to_check)
 
-        # 4. Check state freshness
+        # 5. Check state freshness
         self.check_state_freshness()
 
         # Determine overall status

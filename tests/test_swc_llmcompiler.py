@@ -353,6 +353,65 @@ export const note = 'ok';
         self.assertEqual(proc_rq.returncode, 1)
         self.assertIn("INV_VERIFY_02", proc_rq.stderr + proc_rq.stdout)
 
+    def test_block_no_assertion_probe_and_tautology_and_allow_valid_describe(self):
+        """真實執行 ast_guard.js：阻斷無斷言探針與恆真字面值斷言，放行合法 describe+it，並附 FIX: 指引"""
+        probe_file = Path(self.test_dir) / "probe.test.js"
+        probe_file.write_text("test('probe', () => { const x = 1 + 1; });\n", encoding="utf-8")
+        proc_probe = subprocess.run(["node", str(self.guard_js), str(probe_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_probe.returncode, 1)
+        out_probe = proc_probe.stderr + proc_probe.stdout
+        self.assertIn("INV_VERIFY_02", out_probe)
+        self.assertIn("FIX:", out_probe)
+
+        taut_expect = Path(self.test_dir) / "taut_expect.test.js"
+        taut_expect.write_text("test('taut', () => { expect(true).toBe(true); });\n", encoding="utf-8")
+        proc_te = subprocess.run(["node", str(self.guard_js), str(taut_expect)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_te.returncode, 1)
+        out_te = proc_te.stderr + proc_te.stdout
+        self.assertIn("INV_VERIFY_02", out_te)
+        self.assertIn("FIX:", out_te)
+
+        taut_assert = Path(self.test_dir) / "taut_assert.test.js"
+        taut_assert.write_text("test('taut2', () => { assert.strictEqual(1, 1); });\n", encoding="utf-8")
+        proc_ta = subprocess.run(["node", str(self.guard_js), str(taut_assert)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_ta.returncode, 1)
+        out_ta = proc_ta.stderr + proc_ta.stdout
+        self.assertIn("INV_VERIFY_02", out_ta)
+        self.assertIn("FIX:", out_ta)
+
+        valid_file = Path(self.test_dir) / "valid.spec.js"
+        valid_file.write_text(
+            "describe('suite', () => { it('real', () => { expect(compute()).toBe(42); }); });\n",
+            encoding="utf-8",
+        )
+        proc_ok = subprocess.run(["node", str(self.guard_js), str(valid_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr + proc_ok.stdout)
+
+        seam_file = Path(self.test_dir) / "seam.ts"
+        seam_file.write_text("export function mockHelper() { return 1; }\n", encoding="utf-8")
+        proc_seam = subprocess.run(["node", str(self.guard_js), str(seam_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_seam.returncode, 1)
+        out_seam = proc_seam.stderr + proc_seam.stdout
+        self.assertIn("INV_VERIFY_03", out_seam)
+        self.assertIn("FIX:", out_seam)
+
+        neg_file = Path(self.test_dir) / "taut_neg.test.js"
+        neg_file.write_text("test('neg', () => { expect(-1).toBe(-1); });\n", encoding="utf-8")
+        proc_neg = subprocess.run(["node", str(self.guard_js), str(neg_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_neg.returncode, 1)
+        self.assertIn("INV_VERIFY_02", proc_neg.stderr + proc_neg.stdout)
+
+        self_file = Path(self.test_dir) / "taut_self.test.js"
+        self_file.write_text("test('self', () => { const x = compute(); expect(x).toBe(x); });\n", encoding="utf-8")
+        proc_self = subprocess.run(["node", str(self.guard_js), str(self_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_self.returncode, 1)
+        self.assertIn("INV_VERIFY_02", proc_self.stderr + proc_self.stdout)
+
+        nan_file = Path(self.test_dir) / "nan_ok.test.js"
+        nan_file.write_text("test('nan', () => { expect(NaN).toBe(NaN); });\n", encoding="utf-8")
+        proc_nan = subprocess.run(["node", str(self.guard_js), str(nan_file)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc_nan.returncode, 0, proc_nan.stderr + proc_nan.stdout)
+
 
 class TestDagRunner(unittest.TestCase):
     """驗證 dag_runner.py 純標準庫無 Shell 並行拓撲執行器"""

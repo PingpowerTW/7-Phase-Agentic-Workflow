@@ -1,6 +1,6 @@
 # Loop State — 7-Phase Agentic Workflow
 
-Last run: 2026-12-24T00:16:00+08:00 (完成 QwinkleTee/fastsh v2.0.3 純吸收：Smart Digest、Windows 防假死護欄與 4 大 IDE 鏡像對齊)
+Last run: 2026-12-24T00:32:00+08:00 (INV_ARCH_01 確定性分層檢查、ast_guard 探針/自我比對攔截與 4 大 IDE 鏡像同步)
 
 ## Level 0: Macro Concept Anchor (Current Active Goal)
 
@@ -10,6 +10,8 @@ Last run: 2026-12-24T00:16:00+08:00 (完成 QwinkleTee/fastsh v2.0.3 純吸收�
 ---
 
 ## High Priority (Current / Latest)
+
+- [x] **確定性工程與驗證強化 (`INV_ARCH_01` + `ast_guard` + Skill, 2026-12-24)**: `loop_graph.py --check-layers` 與 `loop_drift.py` 啟用 `layers.json` 確定性跨層/分層循環檢查（修正未分層目錄誤漏與父目錄配置繼承）；`ast_guard.js` 補齊無斷言探針、負數/變數自我比對恆真斷言（放行 `NaN`）與全規則 `FIX:` 診斷；`test-audit` 與 `code-review` 內化 Spec by Example、Property-based/Metamorphic 與 Proof-First/Rule-Promotion，完成 4 大 IDE 鏡像對齊。
 
 - [x] **`QwinkleTee/fastsh` (`v2.0.3`, MIT) 純吸收與 `/review` 加固 (2026-12-24)**: 經 Phase 0 審查拒裝 MCP/Hook，僅純吸收 `Smart Digest` 結構大綱兩段式蒸餾（`context-pruner`）與 Windows 防管線/stdin 假死護欄（`diagnosing-bugs`、`AGENTS.md`，並修正 PowerShell 5.1 `$null |` 寫法），同步 4 大 IDE 鏡像。
 

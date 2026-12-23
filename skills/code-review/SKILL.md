@@ -13,6 +13,7 @@ description: "Phase 5 六維度程式碼審查（正確性/防禦性/OWASP 密�
 > **Zero-Checkout Bare Diff & Three-Question Blind Audit（吸收自 `agent-autoloop`）**：審查外部或不可信來源 PR 時，嚴禁 checkout 分支或執行 PR 內代碼/hooks/測試，僅從裸 Git 物件 (`git log --remerge-diff --no-ext-diff --no-textconv head --not main`) 抽取純文字快照並錨定 `main` 分支之審查規範。審查核心變更時強制回答盲審三問：**① 被改動的函式還有誰在呼叫？ ② 外部接合處是否有真實執行紀錄？ ③ 同類問題在別處是否還存在？**
 > **Cross-Group Numbering & Load Posture（吸收自 Ponytail 5 `#523`, `#1061`）**：報告開頭必須宣告「預期負載假設（單人工具 vs 多人高併發）」，且所有發現跨嚴重度群組採用**全局連續編號 (`1., 2., 3.`)**，方便開發者直接下令「修 2 和 4」。
 > **Review Depth Tiers & `Pre-existing` Isolation（吸收自 Claude Ship Code Review）**：依風險自動選深度——`Quick`（文件/設定/≤30 行局部修補：僅查密鑰、契約破壞與 Ponytail）、`Standard`（一般功能/修復：完整六維度）、`Deep`（`auth`/`billing`/`migrations`/核心腳本/跨模組重構：強制盲審三問 + 全呼叫端追蹤 + 提出具體觸發反例才報 🔴）。與本次 Diff 無關的舊債一律標註 `[Pre-existing]` 並隔離至備註區，**嚴禁要求本 PR 搭便車順手修**（守住 `INV_SCOPE_03`）。
+> **Proof-First & Rule-Promotion**：UI 或狀態流變更優先審閱執行期證據（截圖、CLI 輸出或 Mermaid State Chart），而非只逐行讀 Diff；同類缺陷重複出現 `≥2` 次時，建議編譯為確定性檢查（`ast_guard.js` / `local_guard.py` / `loop_graph.py`），禁止僅在 `AGENTS.md` 或註解疊加文字警告。
 
 ## 📚 深度參考庫 (`./references/` 按需讀取)
 - [`references/defensive-coding.md`](references/defensive-coding.md)：JS/TS/Python 空值、非同步與邊界修復範本

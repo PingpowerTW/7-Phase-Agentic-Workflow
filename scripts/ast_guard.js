@@ -119,6 +119,67 @@ function hasMockParameter(params) {
   return null;
 }
 
+function hasAssertionInNode(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.type === 'ThrowStatement') return true;
+  const assertRe = /^(?:expect|assert|should|verify|check|fail|rejects|resolves|toThrow|toMatch|strictEqual|deepEqual|deepStrictEqual|equal|ok|throws)$/i;
+  if (node.type === 'CallExpression' && node.callee) {
+    let cur = node.callee;
+    while (cur && typeof cur === 'object') {
+      if (cur.type === 'Identifier' && assertRe.test(cur.value || '')) return true;
+      if (cur.type === 'MemberExpression') {
+        const propName = cur.property && (cur.property.value || cur.property.name);
+        if (typeof propName === 'string' && assertRe.test(propName)) return true;
+        cur = cur.object;
+      } else if (cur.type === 'CallExpression') {
+        cur = cur.callee;
+      } else {
+        break;
+      }
+    }
+  }
+  for (const k of Object.keys(node)) {
+    if (k === 'span') continue;
+    const val = node[k];
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (hasAssertionInNode(item)) return true;
+      }
+    } else if (val && typeof val === 'object' && val.type) {
+      if (hasAssertionInNode(val)) return true;
+    }
+  }
+  return false;
+}
+
+function unwrapPrimitiveValue(node) {
+  if (!node || typeof node !== 'object') return { ok: false };
+  if (node.type === 'NullLiteral') return { ok: true, kind: 'null', val: null };
+  if (node.type === 'BooleanLiteral' || node.type === 'NumericLiteral' || node.type === 'StringLiteral') {
+    return { ok: true, kind: node.type, val: node.value };
+  }
+  if (
+    node.type === 'UnaryExpression' &&
+    (node.operator === '-' || node.operator === '+') &&
+    node.argument &&
+    node.argument.type === 'NumericLiteral'
+  ) {
+    const num = node.operator === '-' ? -node.argument.value : +node.argument.value;
+    return { ok: true, kind: 'NumericLiteral', val: num };
+  }
+  return { ok: false };
+}
+
+function isTautologicalPair(a, b) {
+  if (!a || !b) return false;
+  if (a.type === 'Identifier' && b.type === 'Identifier') {
+    return a.value === b.value && a.value !== 'NaN';
+  }
+  const va = unwrapPrimitiveValue(a);
+  const vb = unwrapPrimitiveValue(b);
+  return va.ok && vb.ok && va.kind === vb.kind && va.val === vb.val;
+}
+
 function auditFile(filePath, codeOverride = null) {
   const normPath = filePath.replace(/\\/g, '/');
   const violations = [];
@@ -182,7 +243,7 @@ function auditFile(filePath, codeOverride = null) {
           name: 'Zero Junk Test & Placeholders',
           file: normPath,
           line: baseLine + cIdx,
-          message: `偵測到佔位標籤 [${placeholderMatch[1]}]: 嚴禁提交未完工之佔位代碼。`
+          message: `偵測到佔位標籤 [${placeholderMatch[1]}]: 嚴禁提交未完工之佔位代碼。FIX: 請完成實際實作，或移除未完工標記。`
         });
       }
     });
@@ -209,7 +270,7 @@ function auditFile(filePath, codeOverride = null) {
         name: 'GSAP StrictMode Lifecycle Guard',
         file: normPath,
         line: 1,
-        message: `在 React 組件中使用了 gsap 動畫與 useEffect，但未使用 useGSAP() 或 gsap.context()，將在 React 18/19 StrictMode 下導致動畫重複觸發與記憶體洩漏！`
+        message: `在 React 組件中使用了 gsap 動畫與 useEffect，但未使用 useGSAP() 或 gsap.context()，將在 React 18/19 StrictMode 下導致動畫重複觸發與記憶體洩漏！FIX: 請改用 useGSAP() 或在 useEffect 內以 gsap.context() 包裹並於 cleanup 回傳 ctx.revert()。`
       });
     }
   }
@@ -276,8 +337,8 @@ function auditFile(filePath, codeOverride = null) {
               rule: 'INV_VERIFY_03',
               name: 'No Production Seams',
               file: normPath,
-              line: 1,
-              message: `生產代碼禁止 export 測試接縫函式 '${fnName}'`
+              line: (d.span && typeof d.span.start === 'number') ? getLineNumberFromSpan(d.span.start, lineStarts, baseSpanStart) : 1,
+              message: `生產代碼禁止 export 測試接縫函式 '${fnName}'。FIX: 請移除此匯出並改由公開邊界測試，或抽離純函式模組。`
             });
           }
           const badParam = hasMockParameter(d.params);
@@ -286,8 +347,8 @@ function auditFile(filePath, codeOverride = null) {
               rule: 'INV_VERIFY_03',
               name: 'No Production Seams',
               file: normPath,
-              line: 1,
-              message: `生產函式 '${fnName}' 包含測試專用參數 '${badParam}'，嚴禁在生產代碼開洞`
+              line: (d.span && typeof d.span.start === 'number') ? getLineNumberFromSpan(d.span.start, lineStarts, baseSpanStart) : 1,
+              message: `生產函式 '${fnName}' 包含測試專用參數 '${badParam}'，嚴禁在生產代碼開洞。FIX: 請移除 mock 參數並改於公開邊界或外殼層進行隔離測試。`
             });
           }
         } else if (d.type === 'ClassDeclaration' && d.identifier) {
@@ -297,8 +358,8 @@ function auditFile(filePath, codeOverride = null) {
               rule: 'INV_VERIFY_03',
               name: 'No Production Seams',
               file: normPath,
-              line: 1,
-              message: `生產代碼禁止 export 測試接縫類別 '${clsName}'`
+              line: (d.span && typeof d.span.start === 'number') ? getLineNumberFromSpan(d.span.start, lineStarts, baseSpanStart) : 1,
+              message: `生產代碼禁止 export 測試接縫類別 '${clsName}'。FIX: 請移除此匯出並改由公開邊界測試。`
             });
           }
         } else if (d.type === 'VariableDeclaration' && Array.isArray(d.declarations)) {
@@ -310,8 +371,8 @@ function auditFile(filePath, codeOverride = null) {
                   rule: 'INV_VERIFY_03',
                   name: 'No Production Seams',
                   file: normPath,
-                  line: 1,
-                  message: `生產代碼禁止 export 測試接縫變數 '${varName}'`
+                  line: (decl.span && typeof decl.span.start === 'number') ? getLineNumberFromSpan(decl.span.start, lineStarts, baseSpanStart) : 1,
+                  message: `生產代碼禁止 export 測試接縫變數 '${varName}'。FIX: 請移除此匯出並改由公開邊界測試。`
                 });
               }
               if (decl.init && (decl.init.type === 'ArrowFunctionExpression' || decl.init.type === 'FunctionExpression')) {
@@ -321,8 +382,8 @@ function auditFile(filePath, codeOverride = null) {
                     rule: 'INV_VERIFY_03',
                     name: 'No Production Seams',
                     file: normPath,
-                    line: 1,
-                    message: `生產函式 '${varName}' 包含測試專用參數 '${badParam}'`
+                    line: (decl.span && typeof decl.span.start === 'number') ? getLineNumberFromSpan(decl.span.start, lineStarts, baseSpanStart) : 1,
+                    message: `生產函式 '${varName}' 包含測試專用參數 '${badParam}'。FIX: 請移除 mock 參數並改於公開邊界進行隔離測試。`
                   });
                 }
               }
@@ -337,8 +398,8 @@ function auditFile(filePath, codeOverride = null) {
               rule: 'INV_VERIFY_03',
               name: 'No Production Seams',
               file: normPath,
-              line: 1,
-              message: `生產代碼禁止具名 export 測試接縫識別碼 '${expName}'`
+              line: (node.span && typeof node.span.start === 'number') ? getLineNumberFromSpan(node.span.start, lineStarts, baseSpanStart) : 1,
+              message: `生產代碼禁止具名 export 測試接縫識別碼 '${expName}'。FIX: 請移除此匯出並改由公開邊界測試。`
             });
           }
         }
@@ -349,20 +410,33 @@ function auditFile(filePath, codeOverride = null) {
     if (isTest) {
       if (node.type === 'CallExpression') {
         const callee = node.callee;
+        const callLine = (node.span && typeof node.span.start === 'number')
+          ? getLineNumberFromSpan(node.span.start, lineStarts, baseSpanStart)
+          : 1;
         const isTestFn = callee && callee.type === 'Identifier' && ['test', 'it', 'describe', 'suite'].includes(callee.value);
         if (isTestFn && Array.isArray(node.arguments) && node.arguments.length >= 2) {
           const testTitle = (node.arguments[0].expression || node.arguments[0]).value || '(unnamed)';
           const callbackArg = node.arguments[1].expression || node.arguments[1];
           if (callbackArg && (callbackArg.type === 'ArrowFunctionExpression' || callbackArg.type === 'FunctionExpression')) {
             const body = callbackArg.body;
-            if (body && (body.type === 'BlockStatement' || body.type === 'FunctionBody') && Array.isArray(body.stmts) && body.stmts.length === 0) {
-              violations.push({
-                rule: 'INV_VERIFY_02',
-                name: 'Zero Junk Test Patterns',
-                file: normPath,
-                line: 1,
-                message: `偵測到無實質驗證之空測試區塊: ${callee.value}('${testTitle}')`
-              });
+            if (body && (body.type === 'BlockStatement' || body.type === 'FunctionBody') && Array.isArray(body.stmts)) {
+              if (body.stmts.length === 0) {
+                violations.push({
+                  rule: 'INV_VERIFY_02',
+                  name: 'Zero Junk Test Patterns',
+                  file: normPath,
+                  line: callLine,
+                  message: `偵測到無實質驗證之空測試區塊: ${callee.value}('${testTitle}')。FIX: 請補上真實邊界行為測試與斷言，或刪除此空測試區塊。`
+                });
+              } else if (['test', 'it'].includes(callee.value) && !hasAssertionInNode(body)) {
+                violations.push({
+                  rule: 'INV_VERIFY_02',
+                  name: 'Zero Junk Test Patterns',
+                  file: normPath,
+                  line: callLine,
+                  message: `偵測到無斷言覆蓋率探針: ${callee.value}('${testTitle}')。FIX: 請補充具體可觀察行為的斷言 (expect/assert)，嚴禁提交無斷言測試。`
+                });
+              }
             }
           }
         }
@@ -375,9 +449,52 @@ function auditFile(filePath, codeOverride = null) {
               rule: 'INV_VERIFY_02',
               name: 'Zero Junk Test Patterns',
               file: normPath,
-              line: 1,
-              message: `偵測到假測試佔位符: ${objName}.todo()，嚴禁提交未完成的測試。`
+              line: callLine,
+              message: `偵測到假測試佔位符: ${objName}.todo()。FIX: 請實作完整測試與斷言，或移除尚未排程之佔位測試。`
             });
+          }
+
+          // 恆真字面值斷言檢查: expect(lit).toBe/toEqual/toStrictEqual(lit)
+          if (
+            callee.object &&
+            callee.object.type === 'CallExpression' &&
+            callee.object.callee &&
+            callee.object.callee.type === 'Identifier' &&
+            callee.object.callee.value === 'expect' &&
+            ['toBe', 'toEqual', 'toStrictEqual'].includes(propName) &&
+            Array.isArray(callee.object.arguments) && callee.object.arguments.length === 1 &&
+            Array.isArray(node.arguments) && node.arguments.length === 1
+          ) {
+            const left = callee.object.arguments[0].expression || callee.object.arguments[0];
+            const right = node.arguments[0].expression || node.arguments[0];
+            if (isTautologicalPair(left, right)) {
+              violations.push({
+                rule: 'INV_VERIFY_02',
+                name: 'Zero Junk Test Patterns',
+                file: normPath,
+                line: callLine,
+                message: `偵測到恆真/自我比對斷言: expect(...).${propName}(...)。FIX: 斷言目標必須來自受測代碼的實際輸出，嚴禁以相同字面值或同一變數自我比對。`
+              });
+            }
+          }
+
+          // 恆真/自我比對斷言檢查: assert.(equal|strictEqual|deepEqual|deepStrictEqual)(a, a)
+          if (
+            objName === 'assert' &&
+            ['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual'].includes(propName) &&
+            Array.isArray(node.arguments) && node.arguments.length >= 2
+          ) {
+            const left = node.arguments[0].expression || node.arguments[0];
+            const right = node.arguments[1].expression || node.arguments[1];
+            if (isTautologicalPair(left, right)) {
+              violations.push({
+                rule: 'INV_VERIFY_02',
+                name: 'Zero Junk Test Patterns',
+                file: normPath,
+                line: callLine,
+                message: `偵測到恆真/自我比對斷言: assert.${propName}(...)。FIX: 斷言目標必須來自受測代碼的實際輸出，嚴禁以相同字面值或同一變數自我比對。`
+              });
+            }
           }
         }
       }

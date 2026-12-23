@@ -17,6 +17,7 @@ description: "Phase 4 & 5 垂直切片 TDD、門禁四問、15 種垃圾測試�
 1. **鎖定公開邊界 (Pre-agreed Seams)**：測試只寫在真實公開介面（API、CLI、核心模組入口），絕不測私有內部函式。
 2. **一次一片（One Slice at a Time）**：寫 1 個會紅燈的測試 ➔ 寫剛好讓它綠燈的最小實作 ➔ 下一片。
 3. **獨立真相來源（No Tautology）**：期望值必須來自規格或已知常數，嚴禁把受測代碼的算法抄進測試算期望值。
+4. **規格即測試 (Spec by Example)**：需求模糊時先與人類對齊 3–5 個具體 Given/When/Then 或表格化實例再寫碼，避免 AI 依自身誤解自寫自測。
 
 ---
 
@@ -67,4 +68,5 @@ Authoring Gate 拒絕符合以下模式的新測試；Audit 模式則主動獵�
   1. **Functional Core / Imperative Shell 靜態純度斷言**：核心決策層（如 `kernel/`、`decide`、純算法模組）應由一組輕量靜態純度測試守護，斷言其不直接呼叫時鐘 (`Date.now`/`time.time`)、亂數 (`Math.random`/`random`)、環境變數或外部網路/檔案 I/O，也不硬編碼外部供應商名稱；時間與環境一律由外殼 (Shell) 以參數傳入，使狀態機能以固定 Seed 執行高速確定性模擬測試 (Deterministic Simulation Testing)。
   2. **獨立重播預言機 (Independent Replay Oracle)**：驗證持久化投影或快取狀態時，測試應使用不依賴生產查詢/寫入實作的極簡獨立 `replay(log)` 函式對齊，杜絕「拿受測模組自己的 getter 驗證寫入結果」的循環論證。
   3. **突變測試防空包彈鐵律 (Mutation Gate)**：執行突變測試 (`CAMPAIGN.md` Step 6) 時，必須先斷言未突變基準線實際執行的測試數 $> N$ 且綠燈，且突變後必須通過語法檢查 (`--check` / `py_compile`)，**嚴禁將語法錯誤 (SyntaxError) 當作成功攔截的突變 (Killed Mutant)**。
+  4. **性質與蛻變測試 (Property-based & Metamorphic)**：解析器、序列化、排序、計費與數學模組優先斷言通用不變量（往返 `decode(encode(x)) == x`、單調性、冪等性），而非僅靠 2–3 組寫死 happy-path 範例。
 - **戰役模式 (Campaign Mode)**：針對大型子系統修剪時，遵循 [CAMPAIGN.md](CAMPAIGN.md) 的 8 步流水線（`Baseline → Lanes → Ledger(R/F/C/D) → Keepers → Cutover → Mutation Testing → Product Defects → Reconcile`）。

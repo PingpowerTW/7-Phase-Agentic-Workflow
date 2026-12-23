@@ -754,6 +754,79 @@ class UserService {}
         finally:
             shutil.rmtree(outside_dir, ignore_errors=True)
 
+    def test_check_layers_enforcement_and_cli(self):
+        import json
+
+        layers_cfg = {
+            "version": "1.0.0",
+            "layers": {
+                "l1_core": {"level": 1, "patterns": ["core/**"], "allowedDependencies": []},
+                "l2_app": {"level": 2, "patterns": ["app/**"], "allowedDependencies": ["l1_core"]},
+            },
+            "constraints": {
+                "maxStronglyConnectedComponentSize": 1,
+                "enforceUpwardDependencyBlock": True,
+                "allowSameLayerImports": True,
+            },
+        }
+        (self.test_dir / "layers.json").write_text(json.dumps(layers_cfg), encoding="utf-8")
+        (self.test_dir / "core").mkdir(exist_ok=True)
+        (self.test_dir / "app").mkdir(exist_ok=True)
+
+        # Legal downward import: app -> core
+        (self.test_dir / "core" / "util.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
+        (self.test_dir / "app" / "main.py").write_text("from core.util import helper\n", encoding="utf-8")
+        g_ok = ArchitectureGraph()
+        CodeAstScanner(self.test_dir, g_ok).scan_repository()
+        res_ok = g_ok.check_layers(layers_cfg)
+        self.assertTrue(res_ok["ok"])
+        self.assertEqual(res_ok["violations"], [])
+        self.assertEqual(res_ok["cycles"], [])
+
+        loop_script = SCRIPTS_DIR / "loop_graph.py"
+        cli_ok = subprocess.run(
+            [sys.executable, str(loop_script), "--root", str(self.test_dir), "--check-layers"],
+            capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(cli_ok.returncode, 0, cli_ok.stdout + cli_ok.stderr)
+
+        # Illegal upward import + cycle: core -> app -> core
+        (self.test_dir / "core" / "util.py").write_text("from app.main import run\ndef helper():\n    return run()\n", encoding="utf-8")
+        (self.test_dir / "app" / "main.py").write_text("from core.util import helper\ndef run():\n    return 1\n", encoding="utf-8")
+        g_bad = ArchitectureGraph()
+        CodeAstScanner(self.test_dir, g_bad).scan_repository()
+        res_bad = g_bad.check_layers(layers_cfg)
+        self.assertFalse(res_bad["ok"])
+        self.assertEqual(len(res_bad["violations"]), 1)
+        self.assertEqual(res_bad["violations"][0]["rule"], "INV_ARCH_01")
+        self.assertIn("FIX:", res_bad["violations"][0]["message"])
+        self.assertTrue(len(res_bad["cycles"]) >= 1)
+
+        # target_files scoping: checking only app/main.py should not report core/util.py upward edge
+        res_scoped = g_bad.check_layers(layers_cfg, target_files={"app/main.py"})
+        self.assertEqual(res_scoped["violations"], [])
+        self.assertTrue(len(res_scoped["cycles"]) >= 1)
+
+        cli_bad = subprocess.run(
+            [sys.executable, str(loop_script), "--root", str(self.test_dir), "--check-layers"],
+            capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(cli_bad.returncode, 1)
+        self.assertIn("INV_ARCH_01", cli_bad.stdout)
+        self.assertIn("FIX:", cli_bad.stdout)
+
+        # Unlayered cycle must NOT fail check_layers() (while --cycles still detects it)
+        (self.test_dir / "core" / "util.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
+        (self.test_dir / "app" / "main.py").write_text("from core.util import helper\n", encoding="utf-8")
+        (self.test_dir / "scratch").mkdir(exist_ok=True)
+        (self.test_dir / "scratch" / "x.py").write_text("from scratch.y import Y\nX = 1\n", encoding="utf-8")
+        (self.test_dir / "scratch" / "y.py").write_text("from scratch.x import X\nY = 1\n", encoding="utf-8")
+        g_unlayered = ArchitectureGraph()
+        CodeAstScanner(self.test_dir, g_unlayered).scan_repository()
+        res_unlayered = g_unlayered.check_layers(layers_cfg)
+        self.assertTrue(res_unlayered["ok"], f"Unlayered cycle leaked into check_layers: {res_unlayered}")
+        self.assertTrue(len(g_unlayered.find_cycles()) >= 1)
+
 
 if __name__ == "__main__":
     unittest.main()

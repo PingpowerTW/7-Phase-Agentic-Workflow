@@ -212,6 +212,49 @@ Last run: {now_iso}
         res_real = inspector.audit(target_files=["real_b64.py"])
         self.assertIn("INV_SAFE_01", [f["rule_id"] for f in res_real["findings"]])
 
+    def test_layer_boundary_violation_and_pass(self):
+        """DriftInspector 必須在存在 layers.json 時對逆向跨層 import 報 CRITICAL (INV_ARCH_01)"""
+        import json
+
+        layers_cfg = {
+            "version": "1.0.0",
+            "layers": {
+                "l1_core": {"level": 1, "patterns": ["core/**"], "allowedDependencies": []},
+                "l2_app": {"level": 2, "patterns": ["app/**"], "allowedDependencies": ["l1_core"]},
+            },
+            "constraints": {
+                "maxStronglyConnectedComponentSize": 1,
+                "enforceUpwardDependencyBlock": True,
+                "allowSameLayerImports": True,
+            },
+        }
+        (self.test_dir / "layers.json").write_text(json.dumps(layers_cfg), encoding="utf-8")
+        (self.test_dir / "core").mkdir(exist_ok=True)
+        (self.test_dir / "app").mkdir(exist_ok=True)
+        (self.test_dir / "core" / "mod_a.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (self.test_dir / "app" / "mod_b.py").write_text("from core.mod_a import VALUE\n", encoding="utf-8")
+
+        inspector = DriftInspector(root_dir=self.test_dir)
+        res_ok = inspector.audit(target_files=["app/mod_b.py"])
+        self.assertNotIn("INV_ARCH_01", [f["rule_id"] for f in res_ok["findings"]])
+
+        (self.test_dir / "core" / "mod_a.py").write_text("from app.mod_b import VALUE\n", encoding="utf-8")
+        res_bad = inspector.audit(target_files=["core/mod_a.py"])
+        self.assertEqual(res_bad["status"], "CRITICAL")
+        arch_findings = [f for f in res_bad["findings"] if f["rule_id"] == "INV_ARCH_01"]
+        self.assertTrue(len(arch_findings) >= 1)
+        self.assertTrue(any("FIX:" in f["message"] for f in arch_findings))
+
+        # Child dir without its own layers.json must NOT inherit parent layers.json
+        child_dir = self.test_dir / "subproj"
+        (child_dir / "core").mkdir(parents=True, exist_ok=True)
+        (child_dir / "app").mkdir(parents=True, exist_ok=True)
+        (child_dir / "core" / "mod_a.py").write_text("from app.mod_b import VALUE\n", encoding="utf-8")
+        (child_dir / "app" / "mod_b.py").write_text("VALUE = 1\n", encoding="utf-8")
+        child_inspector = DriftInspector(root_dir=child_dir)
+        res_child = child_inspector.audit(target_files=["core/mod_a.py"])
+        self.assertNotIn("INV_ARCH_01", [f["rule_id"] for f in res_child["findings"]])
+
 
 if __name__ == "__main__":
     unittest.main()

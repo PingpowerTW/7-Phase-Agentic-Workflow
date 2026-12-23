@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "description": "系統架構階層與單向依賴宣告 (Inspired by promptfoo layers.json)",
-  "enforcement": "advisory: no automated checker yet; reviewed manually (INV_ARCH_01)",
+  "enforcement": "enforced: checked by scripts/loop_graph.py --check-layers and scripts/loop_drift.py (INV_ARCH_01)",
   "layers": {
     "l0_governance": {
       "level": 0,
