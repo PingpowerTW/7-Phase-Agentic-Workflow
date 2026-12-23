@@ -36,6 +36,7 @@ description: "Phase 1 & 4 系統化 6 階段除錯與 Bug 根因追蹤。觸發�
 - [ ] **Deterministic**：每次執行結果一致（若為偶發 Flaky Bug，先加壓循環提高重現率至 ≥50%）。
 - [ ] **Fast**：數秒內跑完。
 - [ ] **Agent-runnable**：可由終端機一行指令自動執行。
+- [ ] **Windows 防假死護欄**：自動化腳本執行外部行程或背景子服務時，顯式封閉 stdin（PowerShell `$null | <cmd>`、`cmd` `< NUL`、Python `stdin=subprocess.DEVNULL`）並隔離背景行程繼承的 stdout/stderr handle，避免殘留管線或空等待造成 25–60s EOF 假死。
 
 ---
 

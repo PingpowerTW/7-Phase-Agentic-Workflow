@@ -1,6 +1,6 @@
 # Loop State — 7-Phase Agentic Workflow
 
-Last run: 2026-12-22T09:20:00+08:00 (完成 6 項核心技能與 3 份參考模組上游純吸收升級、IDE 鏡像 36 檔同步與 /review 安全範例邊界加固)
+Last run: 2026-12-24T00:16:00+08:00 (完成 QwinkleTee/fastsh v2.0.3 純吸收：Smart Digest、Windows 防假死護欄與 4 大 IDE 鏡像對齊)
 
 ## Level 0: Macro Concept Anchor (Current Active Goal)
 
@@ -10,6 +10,8 @@ Last run: 2026-12-22T09:20:00+08:00 (完成 6 項核心技能與 3 份參考模�
 ---
 
 ## High Priority (Current / Latest)
+
+- [x] **`QwinkleTee/fastsh` (`v2.0.3`, MIT) 純吸收與 `/review` 加固 (2026-12-24)**: 經 Phase 0 審查拒裝 MCP/Hook，僅純吸收 `Smart Digest` 結構大綱兩段式蒸餾（`context-pruner`）與 Windows 防管線/stdin 假死護欄（`diagnosing-bugs`、`AGENTS.md`，並修正 PowerShell 5.1 `$null |` 寫法），同步 4 大 IDE 鏡像。
 
 - [x] **上游技能純吸收升級與 `/review` 安全邊界加固 (2026-12-22)**:
   - **6 項核心技能＋3 份參考模組**：同步 `ponytail`（`v5.4.0` 邊界鄰值與 PR 閉環）、`code-review`＋`security-owasp.md`（`addyosmani 0.6.20` `#851/#865/#866`、`mattpocock` `#1608/#1603`、`#1634`；`/review` 將 `realpath` 路徑 containment 範例加固為 `path.relative()`）、`frontend-taste-v2`＋`anti-slop-guide.md`/`modern-web-platform.md`（`taste-skill v2.6`、`unslop` Proof/生圖確認、`emil/ui-research`、`modern-web-guidance v1.0.2–1.0.5`）、`karpathy-guidelines`（`#1620/#1621/#1603`）、`context-pruner`（`agy-fast v0.4.0` `#199/#241`）、`auto-snapshot`（`agentmemory v0.9.37–38` 截斷與斷線通報），全數 `≤15 KB` 並完成 4 大 IDE 鏡像（36 檔）對齊。

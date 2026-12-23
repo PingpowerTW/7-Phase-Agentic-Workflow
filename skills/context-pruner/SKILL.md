@@ -33,7 +33,7 @@ description: "長任務上下文清理、SelfCompact 壓縮與 8 刻面熱蒸餾
 2. ❌ 已解決問題的冗長 Stacktrace 與除錯過程 Log
 3. ❌ 重複印出的完整程式碼塊
 4. ❌ 已完成且後續無需參考的中間探索步驟
-5. ❌ CLI 原始長輸出（搜檔排除 `node_modules/.git/dist/build`；讀取大檔強制指定 `StartLine/EndLine`；批次腳本超 `~8.8 KB` 輸出採 Head-Tail 折疊保留頭段根因與尾段摘要，完整原文落 `scratch/` 並回傳路徑，避免觸發系統 `output.txt` 截斷多耗一回合；**Fail-First 溢位折疊 `#199`**：混合 PASS+FAIL 檢查輸出超過 `~8.8 KB` 時，優先折疊 PASS 區塊並保留完整 FAIL 根因；**子代理靜默協議 `#241`**：子代理略過啟動/更新橫幅與全域樣板，僅回傳結構化結論）
+5. ❌ CLI 原始長輸出（搜檔排除 `node_modules/.git/dist/build`；讀取大檔強制指定 `StartLine/EndLine`；批次腳本超 `~8.8 KB` 輸出採 Head-Tail 折疊保留頭段根因與尾段摘要，完整原文落 `scratch/` 並回傳路徑，避免觸發系統 `output.txt` 截斷多耗一回合；**Fail-First 溢位折疊 `#199`**：混合 PASS+FAIL 檢查輸出超過 `~8.8 KB` 時，優先折疊 PASS 區塊並保留完整 FAIL 根因；**子代理靜默協議 `#241`**：子代理略過啟動/更新橫幅與全域樣板，僅回傳結構化結論；**結構大綱兩段式蒸餾 (`Smart Digest`)**：長 HTML／技術文件／大 JSON 超 `~8.8 KB` 時禁盲目 Head-Tail（易漏中段事實），先產出附行號之 Heading／Schema 結構地圖並將完整原文落 `scratch/`，再依目標章節或關鍵字二段切片讀取）
 6. ❌ 已被新決策覆蓋的舊參數
 7. ❌ 客套話與過渡性鋪陳（搭配 `/caveman`）
 
