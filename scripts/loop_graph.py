@@ -51,6 +51,89 @@ IGNORED_DIRS = {
     "stock", "stock-autoresearch"
 }
 
+FIXTURE_DIR_PARTS = {
+    "__fixtures__", "fixtures", "fixture", "testdata",
+    "__snapshots__", "__mocks__", "mocks"
+}
+GENERATED_FILE_SUFFIXES = (
+    ".min.js", ".min.mjs", ".bundle.js",
+    "_pb2.py", "_pb2_grpc.py",
+    ".generated.py", ".generated.ts", ".generated.js", ".d.ts"
+)
+
+
+DOC_NAMES = ("AGENTS.md", "STATE.md", "LOOP.md", "GEMINI.md", "README.md")
+POLICY_NAMES = ("invariants.yaml", "gate.yaml")
+
+
+def classify_repo_file(rel_path: str) -> str:
+    """Classify a repository file for census/noise filtering."""
+    norm = normalize_path(rel_path)
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return "code"
+    dir_parts = [p.lower() for p in parts[:-1]]
+    fname = parts[-1]
+    fname_lower = fname.lower()
+    if any(p in FIXTURE_DIR_PARTS for p in dir_parts):
+        return "fixture"
+    if fname_lower.endswith(GENERATED_FILE_SUFFIXES):
+        return "generated"
+    if fname in DOC_NAMES:
+        return "doc"
+    if fname in POLICY_NAMES:
+        return "policy"
+    if (
+        fname_lower.startswith(("test_", "test."))
+        or any(tok in fname_lower for tok in ("_test.", ".test.", ".spec."))
+        or any(p in ("tests", "__tests__") for p in dir_parts)
+    ):
+        return "test"
+    return "code"
+
+
+def canonical_edge_key(edge: Dict[str, Any]) -> Tuple[str, str, str, int]:
+    """Data-derived canonical sort key for deterministic graph output."""
+    line = edge.get("line")
+    line_num = int(line) if line is not None else -1
+    return (
+        edge.get("source", ""),
+        edge.get("relation", ""),
+        edge.get("target", ""),
+        line_num,
+    )
+
+
+def _safe_repo_path(root_dir: Path, rel_path: str) -> Optional[Path]:
+    """Resolve rel_path strictly inside root_dir (dual-side realpath containment)."""
+    if not rel_path or Path(rel_path).is_absolute() or rel_path.startswith(("/", "\\")):
+        return None
+    norm = normalize_path(rel_path)
+    if not norm or norm.startswith("/") or ".." in norm.split("/"):
+        return None
+    try:
+        root_resolved = root_dir.resolve()
+        cand = (root_resolved / norm).resolve()
+    except OSError:
+        return None
+    if cand == root_resolved or root_resolved in cand.parents:
+        return cand
+    return None
+
+
+def _format_path_chain(path_steps: List[Dict[str, Any]]) -> str:
+    """Format a find_shortest_path result into a compact arrow chain string."""
+    chain = []
+    for s in path_steps:
+        nd = s["node"]
+        tag = f"{nd['label']} ({nd['file']})"
+        if s["relation"]:
+            arrow = "➔" if s["direction"] == "->" else "⬅"
+            chain.append(f"{arrow} [{s['relation']}] {arrow} {tag}")
+        else:
+            chain.append(tag)
+    return " ".join(chain)
+
 try:
     from loop_gate import normalize_path
 except ImportError:
@@ -168,8 +251,9 @@ class ArchitectureGraph:
     def __init__(self):
         # node_id -> {id, label, type, file, details}
         self.nodes: Dict[str, Dict[str, Any]] = {}
-        # list of {source, target, relation, confidence}
+        # list of {source, target, relation, confidence[, line]}
         self.edges: List[Dict[str, Any]] = []
+        self._edge_index: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
         # Adjacency structures for fast graph traversal
         self.adj_out: Dict[str, Set[str]] = collections.defaultdict(set)
         self.adj_in: Dict[str, Set[str]] = collections.defaultdict(set)
@@ -184,21 +268,40 @@ class ArchitectureGraph:
                 **kwargs
             }
 
-    def add_edge(self, source: str, target: str, relation: str, confidence: str = "EXTRACTED"):
-        # Prevent exact duplicate edges
-        edge_data = {
+    def add_edge(
+        self,
+        source: str,
+        target: str,
+        relation: str,
+        confidence: str = "EXTRACTED",
+        line: Optional[int] = None,
+    ):
+        # O(1) dedup; retain earliest observed line number if provided.
+        key = (source, target, relation)
+        existing = self._edge_index.get(key)
+        if existing is not None:
+            if line is not None and (existing.get("line") is None or line < existing["line"]):
+                existing["line"] = line
+            return
+
+        edge_data: Dict[str, Any] = {
             "source": source,
             "target": target,
             "relation": relation,  # 'imports', 'calls', 'defines', 'governs', 'protects'
             "confidence": confidence
         }
-        for e in self.edges:
-            if e["source"] == source and e["target"] == target and e["relation"] == relation:
-                return
+        if line is not None:
+            edge_data["line"] = line
 
         self.edges.append(edge_data)
+        self._edge_index[key] = edge_data
         self.adj_out[source].add(target)
         self.adj_in[target].add(source)
+
+    def canonicalize(self) -> None:
+        """Sort edges and nodes deterministically (canonical order)."""
+        self.edges.sort(key=canonical_edge_key)
+        self.nodes = dict(sorted(self.nodes.items(), key=lambda kv: kv[0]))
 
     def compute_degree_metrics(self) -> Dict[str, Dict[str, int]]:
         """Calculate in-degree, out-degree, and total degree for each node."""
@@ -709,8 +812,8 @@ class ArchitectureGraph:
 
         def read_lines(rel_file: str) -> List[str]:
             if rel_file not in file_lines_cache:
-                fp = root_dir / rel_file
-                if fp.is_file():
+                fp = _safe_repo_path(root_dir, rel_file)
+                if fp is not None and fp.is_file():
                     file_lines_cache[rel_file] = fp.read_text(encoding="utf-8", errors="replace").splitlines()
                 else:
                     file_lines_cache[rel_file] = []
@@ -807,6 +910,85 @@ class ArchitectureGraph:
 
         return results
 
+    def explore(
+        self,
+        queries: List[str],
+        root_dir: Path,
+        max_matches: int = 4,
+        max_source_lines: int = 60,
+        stale_files: Optional[Set[str]] = None,
+    ) -> Dict[str, Any]:
+        """Single-call explore: verbatim source, usages, flow path, blast radius, and staleness."""
+        stale_set = {normalize_path(p) for p in (stale_files or set())}
+        items: List[Dict[str, Any]] = []
+        seen_ids: Set[str] = set()
+
+        for q in queries:
+            matched = self.inspect_symbol(q, root_dir, max_matches=max_matches, max_source_lines=max_source_lines)
+            if not matched:
+                fallback_ids = sorted(
+                    self._match_query_nodes(q),
+                    key=lambda nid: (self.nodes[nid].get("file", ""), self.nodes[nid].get("start_line", 1), nid),
+                )[:max_matches]
+                for nid in fallback_ids:
+                    node = self.nodes[nid]
+                    rel_file = node.get("file", "")
+                    fp = _safe_repo_path(root_dir, rel_file)
+                    raw_lines = fp.read_text(encoding="utf-8", errors="replace").splitlines() if (fp is not None and fp.is_file()) else []
+                    truncated = max(0, len(raw_lines) - max_source_lines)
+                    matched.append({
+                        "id": nid,
+                        "label": node.get("label", nid),
+                        "type": node.get("type", "module"),
+                        "file": rel_file,
+                        "start_line": 1,
+                        "end_line": len(raw_lines),
+                        "source_lines": [
+                            {"line": i + 1, "text": txt}
+                            for i, txt in enumerate(raw_lines[:max_source_lines])
+                        ],
+                        "truncated_lines": truncated,
+                        "usages": [],
+                    })
+
+            for item in matched:
+                nid = item["id"]
+                if nid in seen_ids:
+                    continue
+                seen_ids.add(nid)
+                item["stale"] = normalize_path(item.get("file", "")) in stale_set
+                items.append(item)
+
+        seed_ids = [it["id"] for it in items]
+        if seed_ids:
+            blast = self._bfs_dependents(seed_ids)
+            blast["impacted_tests"] = sorted(blast["impacted_tests"])
+            blast["governing_policies"] = sorted(blast["governing_policies"])
+            blast["dependents"] = sorted(
+                blast["dependents"],
+                key=lambda d: (d.get("depth", 1), d.get("file", ""), d.get("label", "")),
+            )[:15]
+        else:
+            blast = {
+                "direct_count": 0,
+                "transitive_count": 0,
+                "total_blast_radius": 0,
+                "impacted_tests": [],
+                "governing_policies": [],
+                "dependents": [],
+            }
+
+        flow_path = self.find_shortest_path(queries[0], queries[-1]) if len(queries) >= 2 else None
+        flagged_stale = sorted({normalize_path(it["file"]) for it in items if it.get("stale")})
+
+        return {
+            "queries": list(queries),
+            "items": items,
+            "flow_path": flow_path,
+            "blast_radius": blast,
+            "stale_files": flagged_stale,
+        }
+
 
 def _normalize_route(raw_path: str) -> str:
     """Normalize dynamic route placeholders (:id, {id}, <int:id>, ${id}, /123) to '{}' for cross-service matching."""
@@ -863,31 +1045,167 @@ class CodeAstScanner:
     """Deterministic AST & Lexical scanner for Python and JavaScript/TypeScript."""
 
     JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
-    DOC_NAMES = ("AGENTS.md", "STATE.md", "LOOP.md", "GEMINI.md", "README.md")
+    DOC_NAMES = DOC_NAMES
 
     def __init__(self, root_dir: Path, graph: ArchitectureGraph):
         self.root = root_dir
         self.graph = graph
         self.last_fingerprints: Dict[str, Dict[str, str]] = {}
 
-    def _iter_repo_files(self):
-        """Yield (full_path, rel_path, fname) across repository excluding IGNORED_DIRS."""
+    def _iter_repo_files(self, include_noise: bool = False):
+        """Yield (full_path, rel_path, fname) deterministically, excluding IGNORED_DIRS (and optionally noise)."""
         for dirpath, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".")]
-            for fname in filenames:
+            dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS and not d.startswith("."))
+            for fname in sorted(filenames):
                 full_path = Path(dirpath) / fname
                 rel_path = normalize_path(str(full_path.relative_to(self.root)))
+                if not include_noise and classify_repo_file(rel_path) in ("fixture", "generated"):
+                    continue
                 yield full_path, rel_path, fname
+
+    def _is_tracked_file(self, fname: str) -> bool:
+        return (
+            fname.endswith(".py")
+            or fname.endswith(self.JS_EXTS)
+            or fname in DOC_NAMES
+            or fname in POLICY_NAMES
+        )
+
+    def census(self) -> Dict[str, Any]:
+        """Pre-index corpus classification: count categories/languages and list excluded noise files."""
+        categories: Dict[str, int] = collections.Counter()
+        languages: Dict[str, int] = collections.Counter()
+        excluded_files: List[str] = []
+        total = 0
+
+        for _, rel_path, fname in self._iter_repo_files(include_noise=True):
+            if not self._is_tracked_file(fname):
+                continue
+            total += 1
+            cat = classify_repo_file(rel_path)
+            categories[cat] += 1
+            if cat in ("fixture", "generated"):
+                excluded_files.append(rel_path)
+            if fname.endswith(".py"):
+                languages["python"] += 1
+            elif fname.endswith(self.JS_EXTS):
+                languages["js_ts"] += 1
+            elif fname in self.DOC_NAMES:
+                languages["markdown"] += 1
+            else:
+                languages["yaml"] += 1
+
+        excluded_files.sort()
+        return {
+            "total": total,
+            "indexable": total - len(excluded_files),
+            "excluded_count": len(excluded_files),
+            "categories": dict(sorted(categories.items())),
+            "languages": dict(sorted(languages.items())),
+            "excluded_files": excluded_files,
+        }
 
     def _collect_repo_mtimes(self) -> Dict[str, int]:
         mtimes: Dict[str, int] = {}
         for full_path, rel_path, fname in self._iter_repo_files():
-            if fname.endswith(".py") or fname.endswith(self.JS_EXTS) or fname in self.DOC_NAMES or fname in ("invariants.yaml", "gate.yaml"):
+            if self._is_tracked_file(fname):
                 try:
                     mtimes[rel_path] = full_path.stat().st_mtime_ns
                 except OSError:
                     pass
         return mtimes
+
+    def _hydrate_graph(self, raw: Dict[str, Any]) -> None:
+        nodes = raw.get("nodes", [])
+        edges = raw.get("edges", [])
+        if not isinstance(nodes, list) or not isinstance(edges, list):
+            raise ValueError("Invalid graph cache payload: nodes/edges must be lists")
+        for n in nodes:
+            if not isinstance(n, dict):
+                raise ValueError("Invalid graph cache payload: node entry must be dict")
+        for e in edges:
+            if (
+                not isinstance(e, dict)
+                or not isinstance(e.get("source"), str)
+                or not isinstance(e.get("target"), str)
+                or not isinstance(e.get("relation"), str)
+            ):
+                raise ValueError("Invalid graph cache payload: edge entry missing string source/target/relation")
+        for n in nodes:
+            nid = n.get("id")
+            if nid:
+                self.graph.nodes[nid] = n
+        for e in edges:
+            self.graph.add_edge(
+                e["source"],
+                e["target"],
+                e["relation"],
+                e.get("confidence", "EXTRACTED"),
+                line=e.get("line"),
+            )
+        self.graph.canonicalize()
+        if isinstance(raw.get("file_fingerprints"), dict):
+            self.last_fingerprints = raw["file_fingerprints"]
+
+    def load_cached_only(self, cache_file: Path) -> bool:
+        """Load cached graph without rescanning even when file mtimes have drifted."""
+        if not cache_file.exists():
+            return False
+        try:
+            raw = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("schema_version") == GRAPH_SCHEMA_VERSION:
+                self._hydrate_graph(raw)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def detect_stale_files(
+        self,
+        cache_file: Path,
+        target_files: Optional[Set[str]] = None,
+    ) -> Dict[str, List[str]]:
+        """Compare disk mtimes against cached file_mtimes to report modified/deleted/added files."""
+        empty = {"modified": [], "deleted": [], "added": []}
+        if not cache_file.exists():
+            return empty
+        try:
+            raw = json.loads(cache_file.read_text(encoding="utf-8"))
+            if not (isinstance(raw, dict) and raw.get("schema_version") == GRAPH_SCHEMA_VERSION):
+                return empty
+            cached_mtimes = raw.get("file_mtimes")
+            if not isinstance(cached_mtimes, dict):
+                return empty
+        except Exception:
+            return empty
+
+        modified: List[str] = []
+        deleted: List[str] = []
+        added: List[str] = []
+
+        if target_files is not None:
+            for rel in sorted({normalize_path(p) for p in target_files if p}):
+                full = _safe_repo_path(self.root, rel)
+                if full is None:
+                    continue
+                if not full.is_file():
+                    if rel in cached_mtimes:
+                        deleted.append(rel)
+                elif rel in cached_mtimes:
+                    try:
+                        if full.stat().st_mtime_ns != cached_mtimes[rel]:
+                            modified.append(rel)
+                    except OSError:
+                        deleted.append(rel)
+                elif self._is_tracked_file(Path(rel).name):
+                    added.append(rel)
+        else:
+            current_mtimes = self._collect_repo_mtimes()
+            modified = sorted(p for p in current_mtimes if p in cached_mtimes and current_mtimes[p] != cached_mtimes[p])
+            deleted = sorted(p for p in cached_mtimes if p not in current_mtimes)
+            added = sorted(p for p in current_mtimes if p not in cached_mtimes)
+
+        return {"modified": modified, "deleted": deleted, "added": added}
 
     def scan_or_load_cached(self, cache_file: Path) -> bool:
         """
@@ -904,13 +1222,7 @@ class CodeAstScanner:
                     and raw.get("file_mtimes") == current_mtimes
                     and isinstance(raw.get("file_fingerprints"), dict)
                 ):
-                    for n in raw.get("nodes", []):
-                        nid = n.get("id")
-                        if nid:
-                            self.graph.nodes[nid] = n
-                    for e in raw.get("edges", []):
-                        self.graph.add_edge(e["source"], e["target"], e["relation"], e.get("confidence", "EXTRACTED"))
-                    self.last_fingerprints = raw["file_fingerprints"]
+                    self._hydrate_graph(raw)
                     return True
             except Exception:
                 pass
@@ -966,6 +1278,7 @@ class CodeAstScanner:
             self.parse_js_files_batch(js_files)
 
         self.parse_system_policies()
+        self.graph.canonicalize()
 
     def parse_js_files_batch(self, js_files: List[Tuple[Path, str]]):
         """Batch-extract AST from all JS/TS files in a single Node process."""
@@ -1075,7 +1388,7 @@ class CodeAstScanner:
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     rel_mod = f"{alias.name.replace('.', '/')}.py"
-                    self.graph.add_edge(mod_id, f"mod:{rel_mod}", relation="imports")
+                    self.graph.add_edge(mod_id, f"mod:{rel_mod}", relation="imports", line=getattr(node, "lineno", None))
                     import_map[alias.asname or alias.name.split(".")[0]] = rel_mod
             elif isinstance(node, ast.ImportFrom):
                 base_dir = Path(rel_path).parent
@@ -1088,7 +1401,7 @@ class CodeAstScanner:
                 else:
                     rel_mod = f"{mod_part}.py" if mod_part else ""
                 if rel_mod:
-                    self.graph.add_edge(mod_id, f"mod:{rel_mod}", relation="imports")
+                    self.graph.add_edge(mod_id, f"mod:{rel_mod}", relation="imports", line=getattr(node, "lineno", None))
                 for alias in node.names:
                     if alias.name != "*":
                         local_alias = alias.asname or alias.name
@@ -1096,7 +1409,7 @@ class CodeAstScanner:
                             import_map[local_alias] = f"{rel_mod}::{alias.name}"
                         elif (node.level or 0) > 0:
                             sub_mod = normalize_path(posixpath.normpath((base_dir / f"{alias.name}.py").as_posix()))
-                            self.graph.add_edge(mod_id, f"mod:{sub_mod}", relation="imports")
+                            self.graph.add_edge(mod_id, f"mod:{sub_mod}", relation="imports", line=getattr(node, "lineno", None))
                             import_map[local_alias] = sub_mod
 
         for node in all_nodes:
@@ -1111,7 +1424,7 @@ class CodeAstScanner:
                     start_line=node.lineno,
                     end_line=getattr(node, "end_lineno", node.lineno),
                 )
-                self.graph.add_edge(mod_id, cls_id, relation="defines")
+                self.graph.add_edge(mod_id, cls_id, relation="defines", line=getattr(node, "lineno", None))
 
             # 3. Functions
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1127,7 +1440,7 @@ class CodeAstScanner:
                     start_line=dec_start,
                     end_line=end_l,
                 )
-                self.graph.add_edge(mod_id, func_id, relation="defines")
+                self.graph.add_edge(mod_id, func_id, relation="defines", line=getattr(node, "lineno", None))
                 covered_lines.update(range(dec_start, end_l + 1))
                 fn_src = "\n".join(source_lines[max(0, dec_start - 1) : end_l])
                 self._extract_cross_layer_edges(fn_src, rel_path, func_id)
@@ -1135,19 +1448,20 @@ class CodeAstScanner:
                 # Function calls & callback references (CALL_REFERENCE) inside function
                 for child in ast.walk(node):
                     if isinstance(child, ast.Call):
+                        call_line = getattr(child, "lineno", None)
                         if isinstance(child.func, ast.Name):
                             target_fn = self._resolve_call_target(child.func.id, rel_path, import_map, local_defs)
-                            self.graph.add_edge(func_id, target_fn, relation="calls")
+                            self.graph.add_edge(func_id, target_fn, relation="calls", line=call_line)
                         elif isinstance(child.func, ast.Attribute):
                             if isinstance(child.func.value, ast.Name) and child.func.value.id in import_map:
                                 target_fn = self._resolve_call_target(f"{child.func.value.id}.{child.func.attr}", rel_path, import_map, local_defs)
-                                self.graph.add_edge(func_id, target_fn, relation="calls")
+                                self.graph.add_edge(func_id, target_fn, relation="calls", line=call_line)
                             else:
-                                self.graph.add_edge(func_id, f"fn:{child.func.attr}", relation="calls")
+                                self.graph.add_edge(func_id, f"fn:{child.func.attr}", relation="calls", line=call_line)
                         for arg in list(child.args) + [kw.value for kw in child.keywords]:
                             if isinstance(arg, ast.Name):
                                 target_fn = self._resolve_call_target(arg.id, rel_path, import_map, local_defs)
-                                self.graph.add_edge(func_id, target_fn, relation="calls")
+                                self.graph.add_edge(func_id, target_fn, relation="calls", line=call_line)
 
         top_src = "\n".join(line for idx, line in enumerate(source_lines, 1) if idx not in covered_lines)
         if top_src:
@@ -1869,6 +2183,9 @@ def main():
     parser.add_argument("--dead-code", action="store_true", help="Find unreferenced dead-code function candidates")
     parser.add_argument("--cycles", action="store_true", help="Detect circular module imports (exits 1 if any found)")
     parser.add_argument("--symbol", type=str, help="One-symbol fast path: show definition source and all caller lines")
+    parser.add_argument("--explore", nargs="+", metavar="QUERY", help="Single-call explore: source, usages, flow path, blast radius, and staleness")
+    parser.add_argument("--census", action="store_true", help="Pre-index corpus census: categories, languages, and excluded noise files")
+    parser.add_argument("--cached-only", action="store_true", help="Load cached graph without rescanning and emit staleness banner on drifted files")
     parser.add_argument("--god-nodes", action="store_true", help="Display top God Nodes (central hubs)")
     parser.add_argument("--map", action="store_true", help="Output token-budgeted repo map (personalized PageRank)")
     parser.add_argument("--fingerprints", action="store_true", help="Output dual-layer (exact + signature) file fingerprints and diff summary")
@@ -1884,6 +2201,24 @@ def main():
     graph = ArchitectureGraph()
     scanner = CodeAstScanner(root_dir=root_dir, graph=graph)
 
+    if args.census:
+        info = scanner.census()
+        print(
+            f"📊 CENSUS — {info['indexable']}/{info['total']} indexable "
+            f"({info['excluded_count']} excluded noise)"
+        )
+        cats = ", ".join(f"{k}={v}" for k, v in info["categories"].items()) or "none"
+        langs = ", ".join(f"{k}={v}" for k, v in info["languages"].items()) or "none"
+        print(f"  Categories: {cats}")
+        print(f"  Languages : {langs}")
+        if info["excluded_files"]:
+            print(f"  Excluded ({info['excluded_count']}):")
+            for fp in info["excluded_files"][:25]:
+                print(f"    - {fp}")
+            if info["excluded_count"] > 25:
+                print(f"    ... (+{info['excluded_count'] - 25} more)")
+        return
+
     prev_fingerprints: Dict[str, Dict[str, str]] = {}
     cache_path = out_dir / "graph.json"
     if args.fingerprints and cache_path.exists():
@@ -1896,12 +2231,66 @@ def main():
 
     is_query_mode = bool(
         args.dead_code or args.diff_impact or args.impact or args.path
-        or args.god_nodes or args.map or args.cycles or args.symbol or args.fingerprints
+        or args.god_nodes or args.map or args.cycles or args.symbol
+        or args.explore or args.fingerprints
     )
+    used_cached_only = False
     if is_query_mode:
-        scanner.scan_or_load_cached(cache_path)
+        if args.cached_only and scanner.load_cached_only(cache_path):
+            used_cached_only = True
+        else:
+            scanner.scan_or_load_cached(cache_path)
     else:
         scanner.scan_repository()
+
+    if args.explore:
+        res = graph.explore(args.explore, root_dir)
+        if used_cached_only:
+            if not res["items"]:
+                stale_info = scanner.detect_stale_files(cache_path, target_files=None)
+            else:
+                ref_files = {it["file"] for it in res["items"] if it.get("file")}
+                ref_files |= {u["file"] for it in res["items"] for u in it.get("usages", []) if u.get("file")}
+                if res["flow_path"]:
+                    ref_files |= {s["node"].get("file", "") for s in res["flow_path"] if s.get("node", {}).get("file")}
+                stale_info = scanner.detect_stale_files(cache_path, target_files=ref_files)
+            stale_set = set(stale_info["modified"]) | set(stale_info["deleted"]) | set(stale_info["added"])
+            for it in res["items"]:
+                it["stale"] = normalize_path(it.get("file", "")) in stale_set
+            res["stale_files"] = sorted(stale_set)
+
+        if res["stale_files"]:
+            print(
+                "⚠️ STALE FILES (modified/deleted on disk since last index — re-read these directly): "
+                + ", ".join(res["stale_files"])
+            )
+        if not res["items"]:
+            print(f"❌ No matching symbols or files found for: {', '.join(args.explore)}")
+            return
+        for it in res["items"]:
+            stale_tag = " [STALE]" if it.get("stale") else ""
+            print(f"🔎 {it['label']} ({it['type']}) — {it['file']}:{it['start_line']}-{it['end_line']}{stale_tag}")
+            for sl in it["source_lines"]:
+                print(f"  {sl['line']:4d}\t{sl['text']}")
+            if it["truncated_lines"]:
+                print(f"  ... (+{it['truncated_lines']} lines truncated)")
+            print(f"📞 Usages ({len(it['usages'])}):")
+            for u in it["usages"]:
+                print(f"  - {u['file']}:{u['line']} (in {u['caller_label']}) | {u['text']}")
+        if res["flow_path"]:
+            print("🔗 FLOW PATH: " + _format_path_chain(res["flow_path"]))
+        br = res["blast_radius"]
+        print(
+            f"💥 BLAST RADIUS: Direct={br['direct_count']} | "
+            f"Transitive={br['transitive_count']} | Total={br['total_blast_radius']}"
+        )
+        if br["impacted_tests"]:
+            print("🧪 Impacted Tests: " + ", ".join(br["impacted_tests"]))
+        if br["governing_policies"]:
+            print("🛡️ Governing Policies: " + ", ".join(br["governing_policies"]))
+        for dep in br["dependents"]:
+            print(f"  [Depth {dep['depth']}] ({dep['type']}) {dep['label']} in {dep['file']}")
+        return
 
     if args.cycles:
         cycles = graph.find_cycles()
@@ -1935,16 +2324,7 @@ def main():
         if not path_steps:
             print(f"❌ No path found between '{src_q}' and '{dst_q}'.")
         else:
-            chain = []
-            for s in path_steps:
-                nd = s["node"]
-                tag = f"{nd['label']} ({nd['file']})"
-                if s["relation"]:
-                    arrow = "➔" if s["direction"] == "->" else "⬅"
-                    chain.append(f"{arrow} [{s['relation']}] {arrow} {tag}")
-                else:
-                    chain.append(tag)
-            print("🔗 SHORTEST PATH: " + " ".join(chain))
+            print("🔗 SHORTEST PATH: " + _format_path_chain(path_steps))
         return
 
     if args.dead_code:

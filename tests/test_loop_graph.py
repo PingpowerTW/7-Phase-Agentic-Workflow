@@ -23,6 +23,8 @@ from loop_graph import (
     ArchitectureGraph,
     CodeAstScanner,
     GraphVisualizer,
+    canonical_edge_key,
+    classify_repo_file,
     compute_file_fingerprints,
     diff_fingerprints,
     generate_markdown_report,
@@ -577,6 +579,180 @@ class UserService {}
         src = (SCRIPTS_DIR / "loop_graph.py").read_text(encoding="utf-8")
         self.assertIn("from __future__ import annotations", src)
         self.assertIsInstance(compute_file_fingerprints.__annotations__.get("graph"), str)
+
+    def test_census_classifies_and_excludes_fixtures_and_generated(self):
+        self.assertEqual(classify_repo_file("src/app.py"), "code")
+        self.assertEqual(classify_repo_file("src/latest.py"), "code")
+        self.assertEqual(classify_repo_file("src/contest.py"), "code")
+        self.assertEqual(classify_repo_file("tests/test_app.py"), "test")
+        self.assertEqual(classify_repo_file("README.md"), "doc")
+        self.assertEqual(classify_repo_file("gate.yaml"), "policy")
+        self.assertEqual(classify_repo_file("__fixtures__/fake.py"), "fixture")
+        self.assertEqual(classify_repo_file("assets/dist_bundle.min.js"), "generated")
+
+        (self.test_dir / "real.py").write_text("def handle():\n    return 1\n", encoding="utf-8")
+        fx_dir = self.test_dir / "__fixtures__"
+        fx_dir.mkdir(parents=True, exist_ok=True)
+        (fx_dir / "fake.py").write_text("def handle():\n    return 999\n", encoding="utf-8")
+        (self.test_dir / "dist_bundle.min.js").write_text("function handle(){return 0;}\n", encoding="utf-8")
+
+        scanner = CodeAstScanner(self.test_dir, self.graph)
+        c = scanner.census()
+        self.assertEqual(c["total"], 3)
+        self.assertEqual(c["indexable"], 1)
+        self.assertEqual(c["excluded_count"], 2)
+        self.assertEqual(c["excluded_files"], ["__fixtures__/fake.py", "dist_bundle.min.js"])
+
+        scanner.scan_repository()
+        self.assertIn("fn:real.py::handle", self.graph.nodes)
+        self.assertNotIn("fn:__fixtures__/fake.py::handle", self.graph.nodes)
+        self.assertNotIn("mod:dist_bundle.min.js", self.graph.nodes)
+        syms = self.graph.inspect_symbol("handle", self.test_dir)
+        self.assertEqual([s["file"] for s in syms], ["real.py"])
+
+    def test_canonical_edge_and_node_ordering(self):
+        g1 = ArchitectureGraph()
+        g1.add_node("mod:b.py", "b.py", "module", "b.py")
+        g1.add_node("mod:a.py", "a.py", "module", "a.py")
+        g1.add_edge("mod:a.py", "fn:ten", "calls", line=10)
+        g1.add_edge("mod:a.py", "fn:two", "calls", line=2)
+        g1.add_edge("mod:b.py", "mod:a.py", "imports", line=1)
+        g1.canonicalize()
+
+        g2 = ArchitectureGraph()
+        g2.add_node("mod:a.py", "a.py", "module", "a.py")
+        g2.add_node("mod:b.py", "b.py", "module", "b.py")
+        g2.add_edge("mod:b.py", "mod:a.py", "imports", line=1)
+        g2.add_edge("mod:a.py", "fn:two", "calls", line=2)
+        g2.add_edge("mod:a.py", "fn:ten", "calls", line=10)
+        g2.canonicalize()
+
+        self.assertEqual(g1.edges, g2.edges)
+        self.assertEqual(list(g1.nodes.keys()), list(g2.nodes.keys()))
+        ordered_targets = [e["target"] for e in g1.edges if e["source"] == "mod:a.py"]
+        ordered_lines = [canonical_edge_key(e)[3] for e in g1.edges if e["source"] == "mod:a.py"]
+        self.assertEqual(ordered_targets, ["fn:ten", "fn:two"])
+        self.assertEqual(ordered_lines, [10, 2])
+        self.assertLess(
+            canonical_edge_key({"source": "a", "relation": "calls", "target": "z", "line": 2}),
+            canonical_edge_key({"source": "a", "relation": "calls", "target": "z", "line": 10}),
+        )
+
+    def test_detect_stale_files_and_cached_only_explore_banner(self):
+        lib_py = self.test_dir / "lib.py"
+        app_py = self.test_dir / "app.py"
+        lib_py.write_text("def calc_fee(x):\n    return x * 2\n", encoding="utf-8")
+        app_py.write_text("from lib import calc_fee\n\ndef run():\n    return calc_fee(5)\n", encoding="utf-8")
+
+        cache_file = self.test_dir / "graph-out" / "graph.json"
+        s1 = CodeAstScanner(self.test_dir, self.graph)
+        self.assertFalse(s1.scan_or_load_cached(cache_file))
+
+        lib_py.write_text("def calc_fee(x):\n    return x * 3\n", encoding="utf-8")
+        st = lib_py.stat()
+        os.utime(lib_py, (st.st_atime + 2, st.st_mtime + 2))
+
+        stale = s1.detect_stale_files(cache_file, target_files={"lib.py", "app.py"})
+        self.assertEqual(stale["modified"], ["lib.py"])
+        self.assertEqual(stale["deleted"], [])
+        self.assertEqual(stale["added"], [])
+
+        loop_script = SCRIPTS_DIR / "loop_graph.py"
+        res = subprocess.run(
+            [sys.executable, str(loop_script), "--root", str(self.test_dir), "--explore", "calc_fee", "--cached-only"],
+            capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("STALE", res.stdout)
+        self.assertIn("lib.py", res.stdout)
+
+    def test_explore_unified_single_and_multi_query_flow_and_blast(self):
+        (self.test_dir / "lib.py").write_text("def calc_fee(x):\n    return x * 2\n", encoding="utf-8")
+        (self.test_dir / "svc.py").write_text(
+            "from lib import calc_fee\n\ndef charge(x):\n    return calc_fee(x) + 1\n", encoding="utf-8"
+        )
+        (self.test_dir / "app.py").write_text(
+            "from svc import charge\n\ndef checkout(x):\n    return charge(x)\n", encoding="utf-8"
+        )
+        (self.test_dir / "test_app.py").write_text(
+            "from app import checkout\n\ndef test_checkout():\n    return checkout(10)\n", encoding="utf-8"
+        )
+
+        scanner = CodeAstScanner(self.test_dir, self.graph)
+        scanner.scan_repository()
+
+        exp = self.graph.explore(["checkout", "calc_fee"], self.test_dir)
+        self.assertEqual([it["label"] for it in exp["items"]], ["checkout", "calc_fee"])
+        self.assertTrue(any("def calc_fee(x):" in sl["text"] for sl in exp["items"][1]["source_lines"]))
+        self.assertTrue(any(u["caller_label"] == "charge" for u in exp["items"][1]["usages"]))
+        self.assertIsNotNone(exp["flow_path"])
+        path_labels = [s["node"]["label"] for s in exp["flow_path"]]
+        self.assertEqual(path_labels, ["checkout", "charge", "calc_fee"])
+        self.assertIn("test_app.py", exp["blast_radius"]["impacted_tests"])
+
+        loop_script = SCRIPTS_DIR / "loop_graph.py"
+        res = subprocess.run(
+            [sys.executable, str(loop_script), "--root", str(self.test_dir), "--explore", "checkout", "calc_fee"],
+            capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("FLOW PATH", res.stdout)
+        self.assertIn("BLAST RADIUS", res.stdout)
+
+    def test_adversarial_path_traversal_corrupt_cache_and_empty_cached_explore(self):
+        import json
+
+        # 1. Path containment: explore() and detect_stale_files() must not read/flag files outside root_dir
+        outside_dir = Path(tempfile.mkdtemp(prefix="graph_outside_"))
+        try:
+            outside_file = outside_dir / "secret_note.py"
+            outside_file.write_text("SECRET = 'DO_NOT_LEAK'\n", encoding="utf-8")
+            rel_escape = os.path.relpath(outside_file, self.test_dir)
+            g_esc = ArchitectureGraph()
+            g_esc.add_node("fn:esc", "esc_fn", "function", rel_escape, start_line=1, end_line=1)
+            exp = g_esc.explore(["esc_fn"], self.test_dir)
+            self.assertEqual(len(exp["items"]), 1)
+            self.assertEqual(exp["items"][0]["source_lines"], [])
+
+            lib_py = self.test_dir / "lib.py"
+            lib_py.write_text("def base():\n    return 1\n", encoding="utf-8")
+            cache_file = self.test_dir / "graph-out" / "graph.json"
+            scanner = CodeAstScanner(self.test_dir, self.graph)
+            self.assertFalse(scanner.scan_or_load_cached(cache_file))
+
+            stale_esc = scanner.detect_stale_files(cache_file, target_files={rel_escape, "virtual.bin"})
+            self.assertEqual(stale_esc, {"modified": [], "deleted": [], "added": []})
+
+            # 2. Corrupted cache: malformed edge must NOT leave partial nodes in graph
+            bad_cache = self.test_dir / "graph-out" / "bad.json"
+            bad_cache.write_text(
+                json.dumps({
+                    "schema_version": "2.0",
+                    "nodes": [{"id": "mod:ghost.py", "label": "ghost.py", "type": "module", "file": "ghost.py"}],
+                    "edges": [{"source": "mod:ghost.py", "relation": "imports"}],
+                }),
+                encoding="utf-8",
+            )
+            g_bad = ArchitectureGraph()
+            s_bad = CodeAstScanner(self.test_dir, g_bad)
+            self.assertFalse(s_bad.load_cached_only(bad_cache))
+            self.assertEqual(g_bad.nodes, {})
+            self.assertEqual(g_bad.edges, [])
+
+            # 3. Empty --cached-only --explore result must still emit STALE banner on modified cache
+            lib_py.write_text("def base():\n    return 1\n\ndef brand_new_fn():\n    return 7\n", encoding="utf-8")
+            st = lib_py.stat()
+            os.utime(lib_py, (st.st_atime + 2, st.st_mtime + 2))
+            loop_script = SCRIPTS_DIR / "loop_graph.py"
+            res = subprocess.run(
+                [sys.executable, str(loop_script), "--root", str(self.test_dir), "--explore", "brand_new_fn", "--cached-only"],
+                capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(res.returncode, 0)
+            self.assertIn("STALE", res.stdout)
+            self.assertIn("lib.py", res.stdout)
+        finally:
+            shutil.rmtree(outside_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
